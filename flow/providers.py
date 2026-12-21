@@ -141,7 +141,6 @@ def chat(provider, model, messages, max_tokens, cfg, key, deadline, patient=True
     template = _template(provider)
     needed = {"model": model or template.model, "messages": messages}
     body = {**needed, template.max_tokens: max_tokens, **template.extras}
-    pause = 1
     while True:
         try:
             return _content(_request(provider, cfg, key, "/chat/completions", body, deadline))
@@ -151,11 +150,10 @@ def chat(provider, model, messages, max_tokens, cfg, key, deadline, patient=True
             body = needed  # ein anderes Modell kennt vielleicht eine der Besonderheiten nicht
         except _Busy as busy:
             # gestreut, sonst kämen alle Abschnitte wieder im selben Moment
-            wait = max(busy.wait, pause * random.uniform(0.5, 1.5))
+            wait = busy.wait + random.uniform(0.5, 1.5)
             if not patient or time.monotonic() + wait >= deadline:
                 raise
             time.sleep(wait)
-            pause = min(pause * 1.5, 4)
 
 
 def _content(reply):
