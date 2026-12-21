@@ -12,7 +12,7 @@ import tkinter as tk
 from pathlib import Path
 
 from flow import hard_exit, shortcuts
-from flow.config import load_config, save_config
+from flow.config import load_config, save_settings
 from flow.hotkey import HotkeyManager
 from flow.injector import paste_text
 from flow.overlay import Overlay
@@ -175,7 +175,7 @@ class App:
     def _ensure_shortcuts(self):
         """Legt beim allerersten Start still Desktop- und Startmenü-Verknüpfung an.
 
-        Ohne Nachfrage: einmalig anlegen, in config.json merken (shortcuts_prompted),
+        Ohne Nachfrage: einmalig anlegen, in settings.json merken (shortcuts_prompted),
         danach nichts mehr tun. Läuft im Tk-Hauptthread (per root.after eingeplant).
         """
         if self.cfg.get("shortcuts_prompted"):
@@ -185,8 +185,7 @@ class App:
             created.append("Desktop")
         if shortcuts.create_startmenu_shortcut():
             created.append("Startmenü")
-        self.cfg["shortcuts_prompted"] = True
-        save_config(self.cfg)
+        save_settings({"shortcuts_prompted": True})
         if created:
             self.overlay.flash("Verknüpfung angelegt: " + ", ".join(created), "ok", 2500)
 
