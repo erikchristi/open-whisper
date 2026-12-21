@@ -89,7 +89,7 @@ def _explain(exc):
     if isinstance(exc, ImportError):
         return f"Programmteile fehlen, bitte setup.bat ausführen ({exc})"
     if names & {"LocalEntryNotFoundError", "ConnectError", "ConnectTimeout", "ConnectionError", "OfflineModeIsEnabled"}:
-        return "Das Sprachmodell ließ sich nicht herunterladen, bitte Internet prüfen und neu starten"
+        return "Download gescheitert, bitte Internet prüfen und App neu starten"
     return str(exc) or type(exc).__name__
 
 
@@ -151,7 +151,7 @@ class Transcriber:
             candidates.append(("cpu", "CPUExecutionProvider", self.cfg["quantization_cpu"]))
 
         if not candidates:
-            self.load_error = ("onnxruntime ohne GPU-Unterstützung, bitte setup.bat ausführen oder device auf auto stellen"
+            self.load_error = ("GPU-Unterstützung fehlt, setup.bat ausführen oder device auf auto"
                                if want == "cuda" else f"Unbekannter Wert für device: {want}")
         model_name = self.cfg["model"]
         for device, provider, quantization in candidates:

@@ -42,7 +42,7 @@ def _ask_mistral(audio, cfg):
     return cloud_asr.transcribe(
         audio, cfg["sample_rate"], key,
         model=cfg["asr_model"],
-        terms=[word.strip() for word in words if isinstance(word, str) and word.strip()],
+        terms=[" ".join(word.split()) for word in words if isinstance(word, str) and word.strip()],
         url=cfg["provider_urls"].get("mistral") or cloud_asr.URL,
         timeout=cfg["asr_timeout_seconds"],
     )
