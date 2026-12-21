@@ -11,10 +11,11 @@ log = logging.getLogger(__name__)
 SAMPLE_RATE = 16000
 MIN_SECONDS = 0.3  # kürzere Aufnahmen sind versehentliche Tastendrücke
 
-# Längere Aufnahmen gehen in Stücken durchs Modell: Ab etwa 90 s am Stück braucht Parakeet auf einer
-# 6-GB-Karte mehr Speicher, als meist frei ist, und wird dann über 10-mal langsamer.
-MAX_PIECE = 40 * SAMPLE_RATE  # so lang darf ein Stück höchstens sein
-MIN_PIECE = 20 * SAMPLE_RATE  # erst danach wird eine Sprechpause gesucht
+# Längere Aufnahmen gehen in Stücken durchs Modell. Gemessen mit Parakeet v3 an 67 Minuten deutscher
+# Sprache: Bis 30 s verstand es am besten, bei 60 s verschluckte es schon ganze Wortgruppen. Ab etwa
+# 90 s reicht außerdem oft der Speicher einer 6-GB-Karte nicht, dann dauert es über 10-mal so lange.
+MAX_PIECE = 30 * SAMPLE_RATE  # so lang darf ein Stück höchstens sein
+MIN_PIECE = 15 * SAMPLE_RATE  # erst danach wird eine Sprechpause gesucht
 MIN_REST = 5 * SAMPLE_RATE    # kürzer soll das letzte Stück nicht werden: Dem Modell fehlt sonst Zusammenhang
 FRAME = 512                   # 32 ms, das Raster der Sprechpausen-Erkennung
 
