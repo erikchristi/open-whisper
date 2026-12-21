@@ -103,15 +103,27 @@ def insert_snippets(text, hidden):
     return re.sub(rf"([{MARKS}])(\.?)(?=([ \t]*(?:\n|$))?)", insert, text)
 
 
+TOKEN = re.compile(r"\[\[(\d{1,9})\]\]")
+
+
+def _tokens(text):
+    """{Platzhalter-Zeichen: "[[1]]", "[[2]]", ...}, so wie ein Sprachmodell sie abschreiben kann.
+
+    Steht so etwas schon wörtlich im Text, beginnt die Zählung erst dahinter.
+    """
+    first = max(map(int, TOKEN.findall(text)), default=0) + 1
+    return {mark: f"[[{number}]]" for number, mark in enumerate(re.findall(f"[{MARKS}]", text), first)}
+
+
 def encode_marks(text):
-    """Platzhalter so geschrieben, dass ein Sprachmodell sie abschreiben kann: [[1]], [[2]], ..."""
-    return re.sub(f"[{MARKS}]", lambda match: f"[[{ord(match[0]) - MARK + 1}]]", text)
+    """Text für das Modell, mit lesbaren Platzhaltern."""
+    return text.translate(str.maketrans(_tokens(text)))
 
 
-def decode_marks(text, sent):
-    """Gegenstück zu encode_marks(). None, wenn die Platzhalter nicht genau die aus sent sind."""
-    wanted = re.findall(f"[{MARKS}]", sent)
-    if re.findall(r"\[\[\d+\]\]", encode_marks(sent)) != re.findall(r"\[\[\d+\]\]", text):
+def decode_marks(reply, text):
+    """Gegenstück zu encode_marks(text). None, wenn reply nicht genau dieselben Platzhalter enthält."""
+    if TOKEN.findall(reply) != TOKEN.findall(encode_marks(text)):
         return None
-    marks = iter(wanted)
-    return re.sub(r"\[\[\d+\]\]", lambda _match: next(marks, ""), text)
+    for mark, token in _tokens(text).items():
+        reply = reply.replace(token, mark)
+    return reply
