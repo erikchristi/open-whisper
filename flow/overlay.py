@@ -41,7 +41,7 @@ MARGIN_BOTTOM = 22   # Abstand zur Taskleiste
 MAX_TEXT = 560       # breiter wird eine Zeile nicht
 ICON = 18
 FONT_SIZE, FONT_SIZE_SMALL, FONT_SIZE_KEY = 14, 13, 11
-N_BARS, BAR_W, BAR_STEP, BAR_MAX = 28, 2, 4, 22
+N_BARS, BAR_W, BAR_STEP, BAR_MAX = 28, 2, 4, 18
 
 FADE_IN, FADE_OUT, MORPH = 0.14, 0.20, 0.18  # s
 HINT_SECONDS = 4     # so lange steht der Esc-Hinweis am Anfang einer Aufnahme

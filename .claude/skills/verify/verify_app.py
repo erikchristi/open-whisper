@@ -123,21 +123,55 @@ def isolate(profile):
 # ---- Bilder ----
 
 
-def capture(win, path):
-    """Fenster per PrintWindow aufnehmen: nur die Pille, nie der übrige Bildschirm."""
-    from PIL import ImageGrab
-    from flow.overlay import PILL_BG, TRANSPARENT_KEY
+def capture(ov, path):
+    """Aktuelles Bild der Pille samt Transparenz speichern.
 
-    win.update_idletasks()
-    img = ImageGrab.grab(window=int(win.wm_frame(), 16)).convert("RGBA")
-    key = tuple(int(TRANSPARENT_KEY[i:i + 2], 16) for i in (1, 3, 5))
-    bg = tuple(int(PILL_BG[i:i + 2], 16) for i in (1, 3, 5))
-    pixels = [img.getpixel((x, y)) for y in range(img.height) for x in range(img.width)]
-    img.putdata([(0, 0, 0, 0) if p[:3] == key else p for p in pixels])
-    if not any(p[:3] == bg for p in pixels):
-        raise RuntimeError(f"{path.name}: Aufnahme ist leer, keine Pille im Bild")
+    Auf dem unsichtbaren Desktop lässt sich ein Fenster mit Transparenz je Pixel nicht abfotografieren.
+    Gespeichert wird deshalb genau das Bild, das die Pille an Windows übergibt; dass das Fenster
+    wirklich offen ist, wird bei Windows nachgefragt. Das Ersatzfenster wird echt fotografiert.
+    """
+    from PIL import ImageGrab
+    from flow.overlay import PILL_BG, TkWindow
+
+    if isinstance(ov.win, TkWindow):
+        ov.win.top.update_idletasks()
+        img = ImageGrab.grab(window=int(ov.win.top.wm_frame(), 16)).convert("RGBA")
+        img.putdata([(0, 0, 0, 0) if p[:3] == TkWindow.KEY else p for p in img.get_flattened_data()])
+    elif ov.win.visible:
+        present, seen = ov.win.present, []
+        ov.win.present = lambda img, *place: (seen.append(img), present(img, *place))
+        try:
+            ov._tick()
+            img = seen[-1] if seen else None
+        finally:
+            del ov.win.present
+    else:
+        img = None
+    if not is_open(ov) or img is None or not any(p[:3] == PILL_BG for p in img.get_flattened_data()):
+        raise RuntimeError(f"{path.name}: keine Pille im Bild")
     img.save(path)
     return img
+
+
+def handle_of(ov):
+    from flow.overlay import TkWindow
+
+    return int(ov.win.top.wm_frame(), 16) if isinstance(ov.win, TkWindow) else ov.win.hwnd
+
+
+def is_open(ov):
+    return bool(user32.IsWindowVisible(wintypes.HWND(handle_of(ov))))
+
+
+def pill_box(ov):
+    """Lage der Pille in echten Pixeln, ohne den Rand für den Schatten."""
+    from flow.overlay import SHADOW
+
+    rect = wintypes.RECT()
+    with ov.win.real_pixels():
+        user32.GetWindowRect(wintypes.HWND(handle_of(ov)), ctypes.byref(rect))
+    pad = round(SHADOW * ov._scale)
+    return rect.left + pad, rect.top + pad, rect.right - pad, rect.bottom - pad
 
 
 # ---- Unterbefehl overlay ----
@@ -147,58 +181,95 @@ def run_overlay(out):
     import tkinter as tk
 
     from PIL import Image
-    from flow.overlay import Overlay
+    from flow import overlay
+    from flow.overlay import SHADOW, UNTOUCHABLE, Overlay
 
     root = tk.Tk()
     root.withdraw()
     ov = Overlay(root)
+    failed = []
 
-    def speech():
-        ov.show_recording()
-        ov._rec_started -= 65  # Timer auf 1:05
-        for i in range(24):
-            ov.set_level(0.02 + 0.06 * (i % 6) / 5)
+    def check(ok, label):
+        if not ok:
+            failed.append(label)
+        return "" if ok else f"  FEHLER: {label}"
 
-    states = {
-        "aufnahme_stille": ov.show_recording,
-        "aufnahme_sprache": speech,
-        "transkribiere": lambda: ov.show_busy("Transkribiere"),
-        "eingefuegt": lambda: ov.show("Eingefügt", "ok"),
-        "nichts_erkannt": lambda: ov.show("Nichts erkannt", "info"),
-        "fehler": lambda: ov.show("Fehler: Modell nicht geladen", "error"),
-        "fehler_ueberlang": lambda: ov.show("Fehler: " + "sehr lange Meldung " * 25, "error"),
-    }
-    images, failed = [], False
-    screen = root.winfo_screenwidth()
-    for name, show in states.items():
-        show()
-        end = time.monotonic() + 0.4  # Einblenden abwarten
+    def run(seconds, level=None):
+        """Lässt die Oberfläche laufen; level speist wie die App alle 50 ms einen Pegel ein."""
+        end, due, n = time.monotonic() + seconds, 0.0, 0
         while time.monotonic() < end:
+            if level is not None and time.monotonic() >= due:
+                n, due = n + 1, time.monotonic() + 0.05
+                ov.set_level(level * (0.2 + n % 12 / 12))
             root.update()
-            time.sleep(0.01)
-        img = capture(ov.win, out / f"overlay_{name}.png")
-        note = ""
-        if img.width > screen:
-            known = name == "fehler_ueberlang"  # Ist-Zustand; "known" entfernen, sobald behoben
-            failed = failed or not known
-            note = f"  {'BEKANNT' if known else 'FEHLER'}: breiter als der Bildschirm ({screen} px)"
-        print(f"{name:18} {img.width}x{img.height} px, Position {ov.win.winfo_x()},{ov.win.winfo_y()}{note}")
-        images.append(img)
+            time.sleep(0.005)
 
-    ov.hide()
-    end = time.monotonic() + 0.5
-    while time.monotonic() < end:
-        root.update()
-    hidden = ov.win.state() == "withdrawn"
-    print(f"{'nach hide()':18} {'ausgeblendet' if hidden else 'FEHLER: Pille bleibt sichtbar'}")
+    def record(elapsed=0.0):
+        ov.max_seconds = 1200
+        ov.show_recording()
+        ov._rec_started -= elapsed
 
-    small = [i for i in images if i.width <= screen]
-    sheet = Image.new("RGB", (max(i.width for i in small) + 40, 60 * len(small) + 10), "#7d8590")
-    for n, img in enumerate(small):
-        sheet.paste(img, (20, 60 * n + 13), img)
-    sheet.resize((sheet.width * 2, sheet.height * 2)).save(out / "overlay_alle.png")
+    def warned():
+        record(1140)
+        ov.flash("Noch 1 Minute bis zum Zeitlimit", "busy", 200)
+
+    hint = "– Aufnahme gesichert, im Tray „erneut versuchen“ wählen"
+    states = {  # Name: (anzeigen, Pegel, Sekunden bis zum Bild)
+        "aufnahme_beginn": (record, 0.0, 0.5),
+        "aufnahme_sprache": (lambda: record(65), 0.08, 1.7),
+        "nach_warnung": (warned, 0.08, 1.7),  # Meldung ist vorbei, die Aufnahme muss wieder da sein
+        "transkribiere": (lambda: ov.show_busy("Transkribiere"), None, 0.5),
+        "eingefuegt": (lambda: ov.show("Eingefügt", "ok"), None, 0.5),
+        "nichts_erkannt": (lambda: ov.show("Nichts erkannt", "info"), None, 0.5),
+        "beschaeftigt": (lambda: ov.show("Noch beschäftigt – gleich nochmal drücken", "busy"), None, 0.5),
+        "fehler": (lambda: ov.show(f"Fehler: Modell nicht geladen {hint}", "error"), None, 0.5),
+        "fehler_ueberlang": (lambda: ov.show("Fehler: " + "sehr lange Meldung " * 25 + hint, "error"), None, 0.5),
+    }
+    screen, update_window = overlay._screen, overlay.user32.UpdateLayeredWindow
+    sheets = []
+    for percent in (100, 125, 150, 200, "ersatz"):
+        spare = percent == "ersatz"  # Windows lehnt die Transparenz ab: Das Ersatzfenster muss einspringen
+        scale = 1.0 if spare else percent / 100
+        overlay._screen = lambda scale=scale: (scale, screen()[1])
+        if spare:
+            logging.disable()  # die Meldung dazu ist hier gewollt
+            overlay.user32.UpdateLayeredWindow = lambda *_args: 0
+        print(f"--- {'Ersatzfenster' if spare else f'{percent} %'}")
+        images = []
+        for name, (show, level, seconds) in states.items():
+            show()
+            run(seconds, level)
+            images.append(capture(ov, out / f"overlay_{percent}_{name}.png"))
+            left, top, right, bottom = pill_box(ov)
+            x1, y1, x2, y2 = screen()[1]
+            style = user32.GetWindowLongW(wintypes.HWND(handle_of(ov)), -20)
+            notes = (check(x1 <= left and right <= x2 and y1 <= top and bottom <= y2, f"{name} ragt aus dem Bild")
+                     + check(style & UNTOUCHABLE == UNTOUCHABLE, f"{name} nimmt Klicks oder Fokus an")
+                     + check((ov.win is not ov._layered) == spare, f"{name} im falschen Fenster")
+                     + check(name != "nach_warnung" or ov._shown == overlay.RECORD, "nach der Warnung keine Aufnahme"))
+            print(f"{name:18} {right - left}x{bottom - top} px, Position {left},{top}{notes}")
+        ov.hide()
+        run(0.5)
+        print(f"{'nach hide()':18} {'ausgeblendet' if not is_open(ov) else ''}"
+              f"{check(not is_open(ov), 'Pille bleibt sichtbar')}")
+
+        gap, pad = round(12 * scale), round(SHADOW * scale)
+        width = max(i.width for i in images)
+        sheet = Image.new("RGB", (2 * width, sum(i.height - 2 * pad + gap for i in images) + 2 * pad), "#ffffff")
+        sheet.paste("#101114", (width, 0, 2 * width, sheet.height))
+        y = 0
+        for img in images:
+            for x in (0, width):
+                sheet.paste(img, (x, y), img)
+            y += img.height - 2 * pad + gap
+        sheet.save(out / f"overlay_alle_{percent}.png")
+        sheets.append(sheet)
+    overlay._screen, overlay.user32.UpdateLayeredWindow = screen, update_window
+    # Kanten: Anfang des Bogens bei 100 %, vierfach vergrößert
+    sheets[0].crop((0, 0, 360, 190)).resize((1440, 760), Image.Resampling.NEAREST).save(out / "overlay_kanten.png")
     print(f"Bilder: {out}")
-    return 0 if hidden and not failed else 1
+    print(f"FEHLER: {', '.join(failed)}" if failed else "OK: alle Zustände wie erwartet")
+    return 1 if failed else 0
 
 
 # ---- Unterbefehl diktat ----
@@ -298,7 +369,7 @@ def run_diktat(out, model):
 
     def snap(name):
         done = threading.Event()
-        app.ui(lambda: (capture(app.overlay.win, out / f"diktat_{name}.png"), done.set()))
+        app.ui(lambda: (capture(app.overlay, out / f"diktat_{name}.png"), done.set()))
         done.wait(5)
 
     def wait_for(cond, seconds):
