@@ -86,10 +86,10 @@ def list_models(provider, cfg, key=None):
 
 
 def _can_chat(model):
+    if NO_CHAT.search(model["id"]):  # auch Audio-Modelle, die nebenbei chatten können
+        return False
     abilities = model.get("capabilities")  # sagt nur Mistral
-    if isinstance(abilities, dict) and "completion_chat" in abilities:
-        return bool(abilities["completion_chat"])
-    return not NO_CHAT.search(model["id"])
+    return not isinstance(abilities, dict) or bool(abilities.get("completion_chat", True))
 
 
 def test_connection(provider, model, cfg, key=None):
