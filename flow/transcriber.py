@@ -1,4 +1,4 @@
-"""Parakeet-Wrapper (onnx-asr): Hintergrund-Load, CUDA→CPU-Fallback."""
+"""Parakeet-Wrapper (onnx-asr): Hintergrund-Load, CUDA→CPU-Fallback, Teilung langer Aufnahmen."""
 
 import logging
 import os
@@ -10,6 +10,13 @@ log = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16000
 MIN_SECONDS = 0.3  # kürzere Aufnahmen sind versehentliche Tastendrücke
+
+# Längere Aufnahmen gehen in Stücken durchs Modell: Ab etwa 90 s am Stück braucht Parakeet auf einer
+# 6-GB-Karte mehr Speicher, als meist frei ist, und wird dann über 10-mal langsamer.
+MAX_PIECE = 40 * SAMPLE_RATE  # so lang darf ein Stück höchstens sein
+MIN_PIECE = 20 * SAMPLE_RATE  # erst danach wird eine Sprechpause gesucht
+MIN_REST = 5 * SAMPLE_RATE    # kürzer soll das letzte Stück nicht werden: Dem Modell fehlt sonst Zusammenhang
+FRAME = 512                   # 32 ms, das Raster der Sprechpausen-Erkennung
 
 
 def _add_cuda_dll_dirs():
@@ -62,6 +69,29 @@ def _sessions(obj, depth=4, seen=None):
     return found
 
 
+def _find_pause(speech, first, last):
+    """Das Bild (32 ms) zwischen first und last, in dem am ehesten eine Pause ist.
+
+    Es muss selbst still sein (3 Bilder), und je länger ringsum Ruhe herrscht, desto besser
+    (9 und 25 Bilder): So endet ein Stück möglichst am Satzende. Ganz ohne Pause wird es die
+    leiseste Stelle.
+    """
+    region = speech[max(0, first - 12) : last + 12]
+    score = sum(np.convolve(region, np.ones(n) / n, "same") for n in (3, 9, 25))
+    offset = first - max(0, first - 12)
+    return first + int(np.argmin(score[offset : offset + last - first]))
+
+
+def _explain(exc):
+    """Fehler beim Laden so, dass der Nutzer weiß, was zu tun ist. Unbekanntes bleibt, wie es ist."""
+    names = {type(e).__name__ for e in (exc, exc.__cause__, exc.__context__) if e}
+    if isinstance(exc, ImportError):
+        return f"Programmteile fehlen, bitte setup.bat ausführen ({exc})"
+    if names & {"LocalEntryNotFoundError", "ConnectError", "ConnectTimeout", "ConnectionError", "OfflineModeIsEnabled"}:
+        return "Das Sprachmodell ließ sich nicht herunterladen, bitte Internet prüfen und neu starten"
+    return str(exc) or type(exc).__name__
+
+
 class Transcriber:
     """Lädt das Parakeet-Modell asynchron; transcribe() wartet bis es bereit ist."""
 
@@ -69,15 +99,42 @@ class Transcriber:
         self.cfg = cfg
         self.on_status = on_status or (lambda text: None)
         self.model = None
+        self.vad = None  # findet Sprechpausen; ohne sie entscheidet die Lautstärke
         self.device = None
         self.model_name = None
-        self.load_error = None
+        self.load_error = None  # Grund als Text, wenn kein Modell geladen ist
         self.ready = threading.Event()
 
     def load_async(self):
         threading.Thread(target=self._load, name="model-load", daemon=True).start()
 
     def _load(self):
+        """Was auch schiefgeht: ready wird gesetzt, sonst wartete jedes Diktat ewig."""
+        try:
+            self._load_model()
+        except Exception as exc:
+            log.exception("Modell-Load abgebrochen")
+            self.load_error = _explain(exc)
+        finally:
+            self.ready.set()
+        if self.model is None:
+            log.error("Kein Modell geladen: %s", self.load_error)
+            self.on_status("Fehler: Modell konnte nicht geladen werden")
+            return
+        self.on_status(f"Bereit – {self.model_name} ({self.device})")
+        self._load_vad()
+
+    def _load_vad(self):
+        """Die Sprechpausen-Erkennung ist klein (2 MB) und läuft auf der CPU. Sie kommt nach dem
+        Modell, damit kein Diktat auf sie wartet."""
+        try:
+            import onnx_asr
+
+            self.vad = onnx_asr.load_vad("silero-vad", providers=["CPUExecutionProvider"])
+        except Exception as exc:
+            log.warning("Sprechpausen-Erkennung fehlt, geteilt wird nach Lautstärke: %s", exc)
+
+    def _load_model(self):
         import onnx_asr
         import onnxruntime as ort
 
@@ -92,6 +149,9 @@ class Transcriber:
         if want in ("auto", "cpu"):
             candidates.append(("cpu", "CPUExecutionProvider", self.cfg["quantization_cpu"]))
 
+        if not candidates:
+            self.load_error = ("onnxruntime ohne GPU-Unterstützung, bitte setup.bat ausführen oder device auf auto stellen"
+                               if want == "cuda" else f"Unbekannter Wert für device: {want}")
         model_name = self.cfg["model"]
         for device, provider, quantization in candidates:
             try:
@@ -112,17 +172,11 @@ class Transcriber:
                 self.device = device
                 self.model_name = model_name
                 self.load_error = None
-                self.ready.set()
                 log.info("Modell bereit: %s auf %s", model_name, device)
-                self.on_status(f"Bereit – {model_name} ({device})")
                 return
             except Exception as exc:
                 log.warning("Modell-Load auf %s fehlgeschlagen: %s", device, exc)
-                self.load_error = exc
-
-        self.ready.set()  # Wartende nicht ewig blockieren
-        log.error("Kein Modell geladen: %s", self.load_error)
-        self.on_status("Fehler: Modell konnte nicht geladen werden")
+                self.load_error = _explain(exc)
 
     def transcribe(self, audio):
         """Transkribiert float32-Mono-Audio (16 kHz) zu Text."""
@@ -131,6 +185,51 @@ class Transcriber:
             raise RuntimeError(f"Modell nicht geladen: {self.load_error}")
         if len(audio) < MIN_SECONDS * SAMPLE_RATE:
             return ""
-        text = self.model.recognize(audio.astype(np.float32, copy=False), sample_rate=SAMPLE_RATE).strip()
-        log.info("Transkribiert: %d Zeichen", len(text))
+        pieces = self._split(audio.astype(np.float32, copy=False))
+        text = " ".join(filter(None, map(self._recognize, pieces)))
+        log.info("Transkribiert: %d Zeichen aus %d Stück(en)", len(text), len(pieces))
         return text
+
+    def _recognize(self, piece):
+        """Ein Stück erkennen. Reicht dafür der Grafikspeicher nicht, weil gerade andere Programme
+        ihn belegen, klappt es mit kürzeren Stücken vielleicht noch."""
+        try:
+            return self.model.recognize(piece, sample_rate=SAMPLE_RATE).strip()
+        except Exception as exc:
+            if len(piece) < 2 * MIN_REST:
+                raise
+            log.warning("%.0f s am Stück gescheitert, versuche es in zwei Hälften: %s", len(piece) / SAMPLE_RATE, exc)
+        middle = len(piece) // 2
+        cut = _find_pause(self._speech(piece), (middle - MIN_REST // 2) // FRAME, (middle + MIN_REST // 2) // FRAME) * FRAME
+        return " ".join(filter(None, (self._recognize(piece[:cut]), self._recognize(piece[cut:]))))
+
+    def _split(self, audio):
+        """Teilt lange Aufnahmen in Sprechpausen. Die Stücke ergeben zusammen wieder die ganze
+        Aufnahme: Auch was die Pausen-Erkennung für Stille hält, geht ins Modell. Leise oder kurz
+        Gesprochenes kann so nicht verloren gehen."""
+        if len(audio) <= MAX_PIECE:
+            return [audio]
+        speech = self._speech(audio)
+        pieces = []
+        while len(audio) > MAX_PIECE:
+            last = min(MAX_PIECE, len(audio) - MIN_REST) // FRAME
+            cut = _find_pause(speech, MIN_PIECE // FRAME, last)
+            pieces.append(audio[: cut * FRAME])
+            audio, speech = audio[cut * FRAME :], speech[cut:]
+        return [*pieces, audio]
+
+    def _speech(self, audio):
+        """Je Bild (32 ms) ein Maß dafür, wie sehr dort gesprochen wird: Wahrscheinlichkeit laut
+        Pausen-Erkennung, dazu mit weniger Gewicht die Lautstärke."""
+        frames = np.pad(audio, (0, -len(audio) % FRAME)).reshape(-1, FRAME)
+        level = 20 * np.log10(np.sqrt(np.mean(frames**2, axis=1)) + 1e-6)
+        speech = 0.3 * (level - level.min()) / (np.ptp(level) + 1e-6)
+        if self.vad:
+            try:
+                # in Blöcken nebeneinander, das ist viermal so schnell wie am Stück
+                blocks = [audio[i : i + 1000 * FRAME] for i in range(0, len(audio), 1000 * FRAME)]
+                for i, result in self.vad.process(blocks, sample_rate=SAMPLE_RATE, batch_size=16):
+                    speech[1000 * i :][: len(result.probabilities)] += result.probabilities
+            except Exception as exc:
+                log.warning("Sprechpausen-Erkennung gescheitert, geteilt wird nach Lautstärke: %s", exc)
+        return speech

@@ -42,8 +42,6 @@ def test_resampling_48k_to_16k(rig, hertz, survives):
         assert loudness < 0.1, f"Ton kommt mit {loudness:.0%} Lautstärke als Störton an"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="Thread B: Teilung an Sprechpausen")
 def test_twenty_minutes_arrive_complete(rig):
     """19:50 Minuten mit Standard-Einstellungen: jedes Wort kommt an, in der richtigen Folge."""
     rng = random.Random(1)
