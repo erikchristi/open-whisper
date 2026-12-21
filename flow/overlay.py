@@ -9,6 +9,7 @@ Es gibt nur einen Zeitgeber (_tick). Was zu sehen ist, ergibt sich jedes Mal neu
 Zustand: der Ansicht darunter (_base) und einer Meldung auf Zeit darüber (_flash).
 """
 
+import bisect
 import contextlib
 import ctypes
 import functools
@@ -48,6 +49,7 @@ HINT_SECONDS = 4     # so lange steht der Esc-Hinweis am Anfang einer Aufnahme
 LAST_SECONDS = 60    # ab hier zählt die Zeit rückwärts
 FRAME_MS = 15        # während eines Übergangs
 NEXT_MS = {"busy": 50, "record": 250}  # sonst; bei der Aufnahme geben die Pegel den Takt vor
+RETRY = "erneut versuchen"  # darf beim Kürzen nie verloren gehen
 SMOOTH = 4           # Formen in vierfacher Größe zeichnen und verkleinern: glatte Kanten
 
 
@@ -336,23 +338,27 @@ def _lines(text, font, width):
     def fits(part):
         return font.getlength(part) <= width
 
-    text = " ".join(text.split())
+    full = text = " ".join(text.split())
     if len(text) > 400:
         text = text[:200] + text[-200:]
     if fits(text):
         return [text]
-    gaps = [i for i, char in enumerate(text) if char == " " and fits(text[:i]) and fits(text[i + 1:])]
+    # so weit reicht die erste Zeile, ab hier passt der Rest in die zweite (Halbierungssuche, Messen ist teuer)
+    head = bisect.bisect_right(range(len(text) + 1), width, key=lambda i: font.getlength(text[:i])) - 1
+    rest = bisect.bisect_left(range(len(text) + 1), -width, key=lambda i: -font.getlength(text[i:]))
+    gaps = [i for i in range(max(0, rest - 1), head + 1) if text[i] == " "]
     if gaps:  # möglichst gleich lange Zeilen, die zweite nicht mit Gedankenstrich beginnen
         best = min(gaps, key=lambda i: (text[i + 1] == "–", max(font.getlength(text[:i]), font.getlength(text[i:]))))
         return [text[:best], text[best + 1:]]
-    head = next(i for i in range(len(text), 0, -1) if fits(text[:i]))
-    tail = next(i for i in range(head, len(text)) if fits("… " + text[i:]))
+    tail = bisect.bisect_left(range(len(text) + 1), -width, key=lambda i: -font.getlength("… " + text[i:]))
     # an Wortgrenzen trennen, außer ein einzelnes langes Wort (Pfad) füllt die Zeile
     space = text.rfind(" ", 0, head + 1)
     head = space if space > head / 2 else head
     space = text.find(" ", tail)
     tail = space + 1 if 0 <= space < (tail + len(text)) / 2 else tail
-    return [text[:head], "… " + text[tail:]]
+    lines = [text[:head], "… " + text[tail:]]
+    behind = full.find(" – ", full.find(RETRY)) if RETRY in full and RETRY not in " ".join(lines) else -1
+    return lines if behind < 0 else _lines(full[:behind], font, width)  # lieber ohne den Nachsatz
 
 
 # ---- Ansichten ----
