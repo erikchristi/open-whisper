@@ -1,0 +1,3 @@
+# nur zum Prüfen (scripts/check.sh), die App braucht das nicht
+pytest==9.2.0
+ruff==0.17.8

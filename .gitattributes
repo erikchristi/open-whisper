@@ -1,2 +1,4 @@
 # cmd.exe verarbeitet Batch-Dateien mit reinen LF-Zeilenenden fehlerhaft (Sprungmarken)
 *.bat text eol=crlf
+# bash scheitert umgekehrt an CRLF, das Git unter Windows sonst beim Klonen einsetzt
+*.sh text eol=lf

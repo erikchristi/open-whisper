@@ -1,0 +1,14 @@
+[
+{"input": {"pre_roll_seconds": 0, "max_seconds": 2, "samples_before": 16466, "samples_recorded": 33542}, "output": {"samples": 32000, "first": 0.6494, "last": 0.8574, "limit_calls": 1, "sha256": "4fa6b529e6d1d345"}},
+{"input": {"pre_roll_seconds": 0, "max_seconds": 1, "samples_before": 19694, "samples_recorded": 40729}, "output": {"samples": 16000, "first": 0.9722, "last": 0.5775, "limit_calls": 1, "sha256": "af3e86dc73fce0fa"}},
+{"input": {"pre_roll_seconds": 0.6, "max_seconds": 5, "samples_before": 18761, "samples_recorded": 35901}, "output": {"samples": 46662, "first": 0.8001, "last": 0.4797, "limit_calls": 0, "sha256": "6164bdca36d52046"}},
+{"input": {"pre_roll_seconds": 0.4, "max_seconds": 5, "samples_before": 7862, "samples_recorded": 166}, "output": {"samples": 8028, "first": 0.0001, "last": 0.8028, "limit_calls": 0, "sha256": "421e5a779c51dcaf"}},
+{"input": {"pre_roll_seconds": 0.6, "max_seconds": 0.5, "samples_before": 3628, "samples_recorded": 18824}, "output": {"samples": 8428, "first": 0.0, "last": 0.6828, "limit_calls": 1, "sha256": "d9cf03bc912e4663"}},
+{"input": {"pre_roll_seconds": 0, "max_seconds": 5, "samples_before": 376, "samples_recorded": 44903}, "output": {"samples": 44903, "first": 0.0377, "last": 0.5387, "limit_calls": 0, "sha256": "404a3b127c99044f"}},
+{"input": {"pre_roll_seconds": 0.4, "max_seconds": 2, "samples_before": 6888, "samples_recorded": 26032}, "output": {"samples": 32488, "first": 0.0001, "last": 0.2569, "limit_calls": 1, "sha256": "3d94bbfe6ad42450"}},
+{"input": {"pre_roll_seconds": 0.25, "max_seconds": 2, "samples_before": 11686, "samples_recorded": 24664}, "output": {"samples": 29950, "first": 0.6401, "last": 0.6431, "limit_calls": 0, "sha256": "fef57811e8254faf"}},
+{"input": {"pre_roll_seconds": 0.6, "max_seconds": 0.5, "samples_before": 23694, "samples_recorded": 22308}, "output": {"samples": 10894, "first": 0.2828, "last": 0.3748, "limit_calls": 1, "sha256": "3dd3963619f24056"}},
+{"input": {"pre_roll_seconds": 0, "max_seconds": 2, "samples_before": 9424, "samples_recorded": 29979}, "output": {"samples": 29979, "first": 0.9425, "last": 0.9484, "limit_calls": 0, "sha256": "b8d26da10d4717b5"}},
+{"input": {"pre_roll_seconds": 0.1, "max_seconds": 2, "samples_before": 810, "samples_recorded": 46587}, "output": {"samples": 32810, "first": 0.0, "last": 0.1291, "limit_calls": 1, "sha256": "d32ceb4c91fa0674"}},
+{"input": {"pre_roll_seconds": 0.25, "max_seconds": 2, "samples_before": 15108, "samples_recorded": 27670}, "output": {"samples": 32708, "first": 0.9601, "last": 0.2416, "limit_calls": 1, "sha256": "43aa89e4daf31763"}}
+]
