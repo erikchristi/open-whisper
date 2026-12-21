@@ -20,10 +20,13 @@ LNK_NAME = "Open-Whisper.lnk"
 CREATE_NO_WINDOW = 0x08000000  # kein Konsolenfenster für den PowerShell-Aufruf
 
 
-def _create_lnk(dest_dir: Path) -> Path:
-    """Legt Open-Whisper.lnk in dest_dir an und gibt den Pfad zurück."""
+def _create_lnk(dest_dir: Path) -> bool:
+    """Legt Open-Whisper.lnk in dest_dir an. False, wenn es dort schon eine gibt: Die bleibt,
+    der Nutzer hat sie vielleicht angepasst."""
     dest_dir.mkdir(parents=True, exist_ok=True)
     lnk = dest_dir / LNK_NAME
+    if lnk.exists():
+        return False
     icon_line = f'$sc.IconLocation = "{ICO},0";' if ICO.exists() else ""
     ps = (
         "$ws = New-Object -ComObject WScript.Shell;"
@@ -42,28 +45,23 @@ def _create_lnk(dest_dir: Path) -> Path:
         capture_output=True,
         creationflags=CREATE_NO_WINDOW,
     )
-    return lnk
+    log.info("Verknüpfung erstellt: %s", lnk)
+    return True
 
 
 def create_desktop_shortcut() -> bool:
-    """Verknüpfung auf dem Desktop anlegen. True bei Erfolg."""
+    """Verknüpfung auf dem Desktop anlegen. True, wenn eine neue entstanden ist."""
     try:
-        dest = Path(os.environ["USERPROFILE"]) / "Desktop"
-        lnk = _create_lnk(dest)
-        log.info("Desktop-Verknüpfung erstellt: %s", lnk)
-        return True
+        return _create_lnk(Path(os.environ["USERPROFILE"]) / "Desktop")
     except Exception:
         log.exception("Desktop-Verknüpfung fehlgeschlagen")
         return False
 
 
 def create_startmenu_shortcut() -> bool:
-    """Verknüpfung im Startmenü (Programme) anlegen. True bei Erfolg."""
+    """Verknüpfung im Startmenü (Programme) anlegen. True, wenn eine neue entstanden ist."""
     try:
-        dest = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
-        lnk = _create_lnk(dest)
-        log.info("Startmenü-Verknüpfung erstellt: %s", lnk)
-        return True
+        return _create_lnk(Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs")
     except Exception:
         log.exception("Startmenü-Verknüpfung fehlgeschlagen")
         return False

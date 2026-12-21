@@ -1,0 +1,19 @@
+# Nur Einstellungen der Prüfwerkzeuge (scripts/check.sh); die App wird nicht als Paket gebaut.
+
+[tool.pytest.ini_options]
+# test_pipeline.py lädt das echte Sprachmodell und ist ein eigenständiges Skript
+addopts = "--ignore=test_pipeline.py"
+testpaths = ["."]
+
+[tool.ruff]
+line-length = 125
+target-version = "py310"
+
+[tool.ruff.lint]
+# pyflakes, Syntaxfehler, Importe, Zeilenlänge, typische Denkfehler (bugbear)
+select = ["F", "E4", "E5", "E7", "E9", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+"test_pipeline.py" = ["F401"]
+# conftest.py setzt PYSTRAY_BACKEND, bevor pystray importiert wird
+"conftest.py" = ["E402"]

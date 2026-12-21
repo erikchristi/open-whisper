@@ -73,11 +73,17 @@ Danach ist alles lokal gecacht und funktioniert offline.
 |---|---|
 | **F8 halten** | Push to talk: solange gedrückt wird aufgenommen, beim Loslassen wird transkribiert und eingefügt |
 | **F9** | Umschalten: einmal drücken startet die Aufnahme, erneut drücken stoppt sie (für längere Diktate) |
+| **Esc** | bricht die laufende Aufnahme ab, nichts wird eingefügt. Außerhalb einer Aufnahme bleibt Esc unberührt |
 
 Ein kleines Overlay unten in der Bildschirmmitte zeigt den Status
 (Aufnahme, Transkribiere, Eingefügt). Während der Aufnahme läuft dort ein **VU-Meter** mit. Wenn
 die Balken beim Sprechen ausschlagen, kommt dein Mikrofon nachweislich in der App an. Im
 System-Tray sitzt ein Mikrofon-Icon mit Statusanzeige und dem Menüpunkt "Beenden".
+
+**Wenn etwas schiefgeht:** Jede Aufnahme wird vor der Erkennung gesichert und normalerweise erst
+gelöscht, wenn der Text angekommen ist. Aufgehoben werden höchstens die 30 jüngsten Aufnahmen ohne Text aus
+den letzten 100 Diktaten, ältere löscht die App. Scheitert die Erkennung oder das Einfügen, holt "Letztes Diktat erneut versuchen"
+im Tray-Menü den Text zurück, auch nach einem Neustart. Er liegt dann in der Zwischenablage.
 
 **Hinweis zum Mikrofon:** Der Mikrofon-Stream bleibt dauerhaft offen, solange die App läuft
 (der Windows-Mikrofon-Indikator leuchtet also durchgehend). Das ist Absicht, denn nur so startet
@@ -85,10 +91,18 @@ die Aufnahme ohne Verzögerung. Ein Ringpuffer von 0,4 Sekunden sorgt außerdem 
 Wörter erfasst werden, die minimal vor dem Tastendruck beginnen. Außerhalb einer Aufnahme wird
 nichts gespeichert. Der Puffer wird laufend überschrieben und verlässt nie den Arbeitsspeicher.
 
-## Konfiguration (`config.json`)
+## Konfiguration
 
-Die App liest ihre Einstellungen aus `config.json`. Alle Werte haben sinnvolle Voreinstellungen,
-du musst nichts ändern, um loszulegen.
+Alle Werte haben sinnvolle Voreinstellungen, du musst nichts ändern, um loszulegen. Die
+Voreinstellungen stehen in `config.json` im Projektordner. Deine eigenen Werte gehören in
+`%APPDATA%\open-whisper\settings.json`; dort genügt, was abweicht, zum Beispiel
+`{"max_seconds": 600}`. Änderungen in `config.json` wirken weiterhin, `settings.json` hat aber Vorrang.
+
+Die App liest beide Dateien vor jedem Diktat neu. Nur Tasten, Mikrofon, Vorlauf und Modell
+(`hotkey_*`, `input_device`, `pre_roll_seconds`, `device`, `model`, `quantization_*`) brauchen einen Neustart.
+
+Ist eine der Dateien unlesbar, meldet die Pille das nach dem Diktat. Bis dahin gilt der letzte lesbare
+Stand von `settings.json`; ohne den bleibt der Verlauf aus.
 
 | Option | Voreinstellung | Bedeutung |
 |---|---|---|
@@ -99,8 +113,9 @@ du musst nichts ändern, um loszulegen.
 | `quantization_gpu` / `quantization_cpu` | `null` / `"int8"` | Quantisierung je nach Gerät (`null` steht für volle Genauigkeit) |
 | `input_device` | `null` | Mikrofon-Index (`null` steht für Standardmikrofon; Liste anzeigen mit `.venv\Scripts\python.exe -m sounddevice`) |
 | `paste_method` | `"clipboard"` | `clipboard` (Strg+V, Zwischenablage wird danach wiederhergestellt) oder `type` (zeichenweise tippen) |
-| `max_seconds` | `120` | Maximale Aufnahmedauer in Sekunden, danach wird automatisch transkribiert |
+| `max_seconds` | `1200` | Maximale Aufnahmedauer in Sekunden, danach wird automatisch transkribiert |
 | `pre_roll_seconds` | `0.4` | Vorlauf aus dem Ringpuffer, der jeder Aufnahme vorangestellt wird |
+| `history` | `true` | Verlauf der letzten 100 Diktate in `%APPDATA%\open-whisper\history.json`. Bei `false` kommen keine neuen Texte dazu, und nicht erkannte Aufnahmen werden beim Beenden gelöscht. Ältere Einträge bleiben, bis du `history.json` bei beendeter App löschst |
 
 ## Tests ohne Mikrofon
 
@@ -116,7 +131,7 @@ du musst nichts ändern, um loszulegen.
   Eingaben von normalen Prozessen. Starte die App in dem Fall ebenfalls über "Als Administrator
   ausführen".
 - **Falsches Mikrofon**: Mit `.venv\Scripts\python.exe -m sounddevice` bekommst du alle Geräte aufgelistet. Trage
-  den passenden Index in `config.json` unter `input_device` ein. Ohne Angabe wählt die App
+  den passenden Index in `settings.json` unter `input_device` ein. Ohne Angabe wählt die App
   automatisch den WASAPI-Standardeingang mit nativer Abtastrate und prüft, ob wirklich Daten
   fließen (in `app.log` erscheint dann "Mikrofon-Stream aktiv"). Schlägt das VU-Meter bei der
   Aufnahme nicht aus, greift die App auf das falsche Gerät zu.

@@ -10,7 +10,7 @@ log = logging.getLogger(__name__)
 
 
 def paste_text(text, method="clipboard"):
-    """Fügt Text in die aktive App ein.
+    """Fügt Text in die aktive App ein. Eine Exception heißt: nicht eingefügt.
 
     "clipboard": Zwischenablage sichern → Text kopieren → Strg+V → Zwischenablage
     wiederherstellen. Schnell und robust auch bei langen Texten.
@@ -32,12 +32,28 @@ def paste_text(text, method="clipboard"):
         pyperclip.copy(text)
         time.sleep(0.05)
         keyboard.send("ctrl+v")
-        # Ziel-App braucht einen Moment zum Einfügen, bevor das Clipboard zurückgesetzt wird
-        time.sleep(0.3)
+        time.sleep(_settle_seconds(text))
     finally:
-        if old_clip:
-            try:
-                pyperclip.copy(old_clip)
-            except Exception:
-                pass
+        _restore(old_clip, text)
     log.info("Text eingefügt (%d Zeichen)", len(text))
+
+
+def copy_text(text):
+    """Legt Text in die Zwischenablage und lässt ihn dort."""
+    pyperclip.copy(text)
+    log.info("Text in die Zwischenablage gelegt (%d Zeichen)", len(text))
+
+
+def _settle_seconds(text):
+    """Zeit, bis die Ziel-App die Zwischenablage gelesen hat. Kommt der alte Inhalt zu früh
+    zurück, fügt sie den ein. Lange Texte brauchen mehr: 20 Minuten Diktat (16.000 Zeichen) 1,9 s."""
+    return min(0.3 + len(text) / 10_000, 3.0)
+
+
+def _restore(old_clip, text):
+    """Stellt die Zwischenablage wieder her, außer jemand hat inzwischen etwas anderes kopiert."""
+    try:
+        if old_clip and pyperclip.paste() == text:
+            pyperclip.copy(old_clip)
+    except Exception:
+        log.warning("Zwischenablage konnte nicht wiederhergestellt werden")

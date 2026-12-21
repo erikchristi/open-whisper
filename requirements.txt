@@ -5,3 +5,6 @@ pyperclip>=1.9.0
 pystray>=0.19.5
 Pillow>=11.0
 numpy
+soxr>=1.2.0            # Abtastrate umrechnen
+keyring>=25.7.0        # API-Keys in der Windows-Anmeldeinformationsverwaltung
+customtkinter>=6.0.0   # Einstellungsfenster

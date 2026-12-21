@@ -8,7 +8,7 @@
   "sample_rate": 16000,
   "input_device": null,
   "paste_method": "clipboard",
-  "max_seconds": 120,
+  "max_seconds": 1200,
   "pre_roll_seconds": 0.4,
   "shortcuts_prompted": true
 }
