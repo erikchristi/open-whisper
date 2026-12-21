@@ -53,8 +53,8 @@ VOXTRAL_PRICE = 0.0035  # $ je Minute, voxtral-mini-transcribe-3, Stand 21.12.20
 PARAKEET = "nemo-parakeet-tdt-0.6b-v3"
 MODELS = {  # Name: (Quantisierung CPU, Quantisierung GPU, Optionen)
     PARAKEET: ("int8", None, {}),
-    # volle Genauigkeit wären 3,9 GB nur an Gewichten, das passt nicht neben andere Programme
-    "nemo-canary-1b-v2": ("int8", "fp16", {"language": "de", "target_language": "de", "pnc": True}),
+    # auf der GPU nur in voller Genauigkeit: fp16 kann onnx-asr 0.13 nicht laden, int8 liefert dort Unsinn
+    "nemo-canary-1b-v2": ("int8", None, {"language": "de", "target_language": "de", "pnc": True}),
     "onnx-community/whisper-large-v3-turbo": ("int8", "fp16", {"language": "de"}),
 }
 HUGGINGFACE = "https://huggingface.co/datasets"
