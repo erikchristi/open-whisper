@@ -425,8 +425,9 @@ def _wave(levels, shift, scale):
     step, bar = round(BAR_STEP * scale) * SMOOTH, max(1, round(BAR_W * scale)) * SMOOTH
     big = Image.new("L", (N_BARS * step, round(BAR_MAX * scale) * SMOOTH), 0)
     draw = ImageDraw.Draw(big)
+    offset = round(shift * step / SMOOTH) * SMOOTH  # ganze Pixel, sonst verschwimmt jedes zweite Bild
     for i, level in enumerate(levels):
-        left, half = i * step - round(shift * step), max(bar, level * big.height) / 2
+        left, half = i * step - offset, max(bar, level * big.height) / 2
         draw.rounded_rectangle((left, big.height / 2 - half, left + bar - 1, big.height / 2 + half - 1),
                                radius=bar // 2, fill=255)
     wave = big.reduce(SMOOTH)
