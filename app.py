@@ -11,10 +11,11 @@ import threading
 import tkinter as tk
 from pathlib import Path
 
-from flow import hard_exit, shortcuts
+from flow import context, hard_exit, pipeline, shortcuts
 from flow.config import load_config, save_settings
+from flow.history import UNPASTED, History
 from flow.hotkey import HotkeyManager
-from flow.injector import paste_text
+from flow.injector import copy_text, paste_text
 from flow.overlay import Overlay
 from flow.recorder import Recorder
 from flow.transcriber import Transcriber
@@ -23,13 +24,16 @@ from flow.tray import Tray
 log = logging.getLogger(__name__)
 
 LOG_PATH = Path(__file__).resolve().parent / "app.log"
-MIN_SECONDS = 0.3
+MIN_SECONDS = 0.3  # kürzer gedrückt ist aus Versehen gedrückt
+RETRY_HINT = "im Tray „erneut versuchen“ wählen"
 SINGLE_INSTANCE_PORT = 48653
 
 
 class App:
     def __init__(self):
-        self.cfg = load_config()
+        self.cfg = load_config()  # Stand beim Start; je Diktat gilt self.dictation_cfg
+        self.dictation_cfg = self.cfg
+        self.dictation_window = ("", "")
         self.root = tk.Tk()
         self.root.withdraw()
         self.ui_queue = queue.Queue()
@@ -46,6 +50,8 @@ class App:
             pre_roll_seconds=self.cfg["pre_roll_seconds"],
             on_limit=lambda: self.ui(self._stop_and_transcribe),
         )
+        # Aus dem Audio-Thread, wenn noch so viele Sekunden bis zum Zeitlimit bleiben
+        self.recorder.on_warning = lambda seconds: self.ui(lambda: self._warn_limit(seconds))
         self.transcriber = Transcriber(
             self.cfg,
             on_status=lambda text: self.ui(lambda: self._set_model_status(text)),
@@ -55,8 +61,16 @@ class App:
             on_ptt_down=lambda: self.ui(self._ptt_down),
             on_ptt_up=lambda: self.ui(self._ptt_up),
             on_toggle=lambda: self.ui(self._toggle),
+            on_cancel=lambda: self.ui(self._cancel),
+            is_recording=lambda: self.state == "recording",
         )
-        self.tray = Tray(on_quit=lambda: self.ui(self.quit), get_status=lambda: self.status_text)
+        self.history = History(keep=self.cfg["history"])
+        self.tray = Tray(
+            on_quit=lambda: self.ui(self.quit),
+            get_status=lambda: self.status_text,
+            on_retry=lambda: self.ui(self._retry),
+            can_retry=lambda: self.history.retryable() is not None,
+        )
 
     # ---- Threading: alle Zustandsänderungen laufen über die Queue im Tk-Hauptthread ----
 
@@ -79,7 +93,7 @@ class App:
 
     def _ptt_down(self):
         if self.state == "transcribing":
-            self.overlay.flash("Noch beschäftigt – gleich nochmal drücken", "busy", 1200)
+            self._flash_busy()
             return
         if self.state != "idle":
             return
@@ -94,12 +108,19 @@ class App:
         if self.state == "recording":
             self._stop_and_transcribe()
         elif self.state == "transcribing":
-            self.overlay.flash("Noch beschäftigt – gleich nochmal drücken", "busy", 1200)
+            self._flash_busy()
         elif self.state == "idle":
             self.record_source = "toggle"
             self._start_recording()
 
+    def _flash_busy(self):
+        self.overlay.flash("Noch beschäftigt – gleich nochmal drücken", "busy", 1200)
+
     def _start_recording(self):
+        cfg = self.dictation_cfg = load_config()
+        self.dictation_window = context.active_window()
+        self.recorder.max_seconds = self.overlay.max_seconds = cfg["max_seconds"]
+        self.recorder._configure_frames()  # übernimmt max_seconds
         try:
             self.recorder.start()
         except Exception as exc:
@@ -118,42 +139,109 @@ class App:
         self.overlay.set_level(self.recorder.level)
         self.root.after(50, self._vu_tick)
 
+    def _warn_limit(self, seconds):
+        if self.state == "recording":
+            minutes = max(1, round(seconds / 60))
+            self.overlay.flash(f"Noch {minutes} Minute{'n' if minutes > 1 else ''} bis zum Zeitlimit", "busy", 4000)
+
+    def _cancel(self):
+        """Esc: Aufnahme verwerfen. Danach ist auch ein noch gehaltenes F8 wirkungslos."""
+        if self.state != "recording":
+            return
+        self.recorder.stop()
+        self.state = "idle"
+        self.tray.set_state("idle")
+        self.overlay.flash("Abgebrochen – nichts eingefügt", "info", 1500)
+
     def _stop_and_transcribe(self):
         if self.state != "recording":
             return
         audio = self.recorder.stop()
         self.tray.set_state("idle")
-        duration = len(audio) / self.cfg["sample_rate"]
-        if duration < MIN_SECONDS:
+        # Der Vorlauf stammt aus der Zeit vor dem Tastendruck und zählt nicht mit
+        if len(audio) / self.recorder.sample_rate - self.recorder.pre_roll_seconds < MIN_SECONDS:
             self.state = "idle"
             self.overlay.flash("Zu kurz – nichts aufgenommen", "info", 1200)
             return
-        self.state = "transcribing"
-        if self.transcriber.ready.is_set():
-            self.overlay.show_busy("Transkribiere")
-        else:
-            self.overlay.show_busy("Modell lädt noch")
-        threading.Thread(target=self._worker, args=(audio,), daemon=True).start()
+        cfg, window = self.dictation_cfg, self.dictation_window
+        self._run_in_background(lambda: self._dictate(audio, cfg, window))
 
-    def _worker(self, audio):
-        try:
-            text = self.transcriber.transcribe(audio)
-            if text:
-                paste_text(text, self.cfg["paste_method"])
-        except Exception as exc:
-            log.exception("Transkription/Einfügen fehlgeschlagen")
-            self.ui(lambda: self._finish(error=str(exc)))
+    def _retry(self):
+        """Tray: das letzte Diktat ohne Ergebnis noch einmal verarbeiten, mit heutigen Einstellungen."""
+        if self.state != "idle":
+            self._flash_busy()
             return
-        self.ui(lambda: self._finish(text=text))
+        entry = self.history.retryable()
+        if entry:
+            cfg = load_config()
+            self._run_in_background(lambda: self._recover(entry, cfg))
 
-    def _finish(self, text=None, error=None):
+    # ---- Verarbeitung im Hintergrund ----
+
+    def _run_in_background(self, job):
+        """Führt job() in einem Thread aus und zeigt danach die gelieferte Meldung (Text, Art, ms).
+
+        Egal, was dabei schiefgeht: Die App ist danach wieder bereit.
+        """
+        self.state = "transcribing"
+        self.overlay.show_busy("Transkribiere" if self.transcriber.ready.is_set() else "Modell lädt noch")
+
+        def run():
+            try:
+                message = job()
+            except Exception as exc:
+                log.exception("Verarbeitung fehlgeschlagen")
+                message = (f"Fehler: {_short(exc)}", "error", 3500)
+            self.ui(lambda: self._finish(*message))
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _finish(self, text, kind, ms):
         self.state = "idle"
-        if error:
-            self.overlay.flash(f"Fehler: {error}", "error", 3500)
-        elif text:
-            self.overlay.flash("Eingefügt", "ok", 1000)
+        self.tray.refresh()  # "erneut versuchen" gibt es jetzt vielleicht (oder nicht mehr)
+        self.overlay.flash(text, kind, ms)
+
+    def _dictate(self, audio, cfg, window):
+        """Neues Diktat: sichern, erkennen, einfügen."""
+        entry = self.history.add(audio, self.recorder.sample_rate, keep=cfg["history"])
+        try:
+            result = self._recognize(entry, audio, cfg, window)
+        except Exception as exc:
+            log.exception("Erkennung fehlgeschlagen")
+            hint = f" – Aufnahme gesichert, {RETRY_HINT}" if self.history.can_retry(entry) else ""
+            return f"Fehler: {_short(exc)}{hint}", "error", 6000
+        if not result.text:
+            return "Nichts erkannt", "info", 1500
+        try:
+            paste_text(result.text, cfg["paste_method"])
+        except Exception:
+            log.exception("Einfügen fehlgeschlagen")
+            return f"Fehler beim Einfügen – Text gesichert, {RETRY_HINT}", "error", 6000
+        self.history.done(entry)
+        if result.hint:
+            return f"Eingefügt – {result.hint}", "ok", 2500
+        return "Eingefügt", "ok", 1000
+
+    def _recover(self, entry, cfg):
+        """Erneuter Versuch. Der Klick ins Tray hat der Zielanwendung den Fokus genommen,
+        deshalb landet der Text in der Zwischenablage und nicht irgendwo im Bild."""
+        text = entry.text
+        if entry.status != UNPASTED:
+            text = self._recognize(entry, self.history.load_audio(entry), cfg, window=("", "")).text
+            if not text:
+                return "Nichts erkannt", "info", 1500
+        copy_text(text)
+        self.history.done(entry)
+        return "Text liegt in der Zwischenablage – mit Strg+V einfügen", "ok", 4000
+
+    def _recognize(self, entry, audio, cfg, window):
+        """Verarbeitet eine gesicherte Aufnahme und hält das Ergebnis im Verlauf fest."""
+        result = pipeline.process(audio, cfg, self.transcriber, window)
+        if result.text:
+            self.history.recognized(entry, result.text, result.raw)
         else:
-            self.overlay.flash("Nichts erkannt", "info", 1500)
+            self.history.discard(entry)
+        return result
 
     def _set_model_status(self, text):
         self.status_text = text
@@ -176,7 +264,8 @@ class App:
         """Legt beim allerersten Start still Desktop- und Startmenü-Verknüpfung an.
 
         Ohne Nachfrage: einmalig anlegen, in settings.json merken (shortcuts_prompted),
-        danach nichts mehr tun. Läuft im Tk-Hauptthread (per root.after eingeplant).
+        danach nichts mehr tun. Vorhandene bleiben unberührt. Läuft im Tk-Hauptthread
+        (per root.after eingeplant).
         """
         if self.cfg.get("shortcuts_prompted"):
             return
@@ -211,6 +300,10 @@ class App:
     def quit(self):
         log.info("Beende App")
         try:
+            self._save_unfinished()
+        except Exception:
+            log.exception("Laufende Aufnahme konnte nicht gesichert werden")
+        try:
             self.recorder.close()
         except Exception:
             pass
@@ -223,6 +316,19 @@ class App:
         except Exception:
             pass
         self.root.destroy()
+
+    def _save_unfinished(self):
+        """Eine Aufnahme, die beim Beenden noch läuft, wartet beim nächsten Start im Tray."""
+        keep = load_config()["history"]
+        if self.state == "recording" and keep:
+            self.history.add(self.recorder.stop(), self.recorder.sample_rate, keep=True)
+        self.history.close(keep)
+
+
+def _short(exc):
+    """Meldung einer Exception, gekürzt auf eine Länge, die in die Pille passt."""
+    text = " ".join(str(exc).split()) or type(exc).__name__
+    return text if len(text) <= 90 else text[:89] + "…"
 
 
 def acquire_single_instance_lock():

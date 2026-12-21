@@ -15,8 +15,5 @@ select = ["F", "E4", "E5", "E7", "E9", "B"]
 
 [tool.ruff.lint.per-file-ignores]
 "test_pipeline.py" = ["F401"]
-# ECHTER FEHLER in App._worker: das lambda nutzt exc, das Python nach dem except-Block löscht.
-# Thread E behebt ihn und nimmt diese Zeile weg.
-"app.py" = ["F821", "F841"]
 # conftest.py setzt PYSTRAY_BACKEND, bevor pystray importiert wird
 "conftest.py" = ["E402"]

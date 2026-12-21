@@ -1,4 +1,4 @@
-"""System-Tray-Icon (Mikrofon-Symbol) mit Statusanzeige und Beenden-Menü."""
+"""System-Tray-Icon (Mikrofon-Symbol) mit Statusanzeige, erneutem Versuch und Beenden."""
 
 import pystray
 from PIL import Image, ImageDraw
@@ -23,8 +23,7 @@ def _make_image(color):
 
 
 class Tray:
-    def __init__(self, on_quit, get_status):
-        self._on_quit = on_quit
+    def __init__(self, on_quit, get_status, on_retry, can_retry):
         self._get_status = get_status
         self.icon = pystray.Icon(
             "lokal_diktat",
@@ -33,7 +32,9 @@ class Tray:
             menu=pystray.Menu(
                 pystray.MenuItem(lambda item: self._get_status(), None, enabled=False),
                 pystray.Menu.SEPARATOR,
-                pystray.MenuItem("Beenden", self._quit),
+                pystray.MenuItem("Letztes Diktat erneut versuchen", lambda icon, item: on_retry(),
+                                 enabled=lambda item: can_retry()),
+                pystray.MenuItem("Beenden", lambda icon, item: on_quit()),
             ),
         )
 
@@ -43,9 +44,11 @@ class Tray:
     def set_state(self, state):
         self.icon.icon = _make_image(STATE_COLORS.get(state, STATE_COLORS["idle"]))
         self.icon.title = f"Lokales Diktat – {self._get_status()}"
+        self.refresh()
+
+    def refresh(self):
+        """Menü neu aufbauen: Windows fragt Texte und Ausgrautes nicht von selbst neu ab."""
+        self.icon.update_menu()
 
     def stop(self):
         self.icon.stop()
-
-    def _quit(self, icon, item):
-        self._on_quit()

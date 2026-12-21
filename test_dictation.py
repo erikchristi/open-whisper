@@ -92,7 +92,6 @@ def test_warning_one_minute_before_limit(rig):
     assert rig.app.state == "recording", "Die Warnung darf die Aufnahme nicht beenden"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Thread A: Abbrechen mit Esc")
 @pytest.mark.parametrize("key", ["f9", "f8"])
 def test_escape_cancels_recording(rig, key):
     """Esc verwirft nur die laufende Aufnahme. Im Leerlauf gehört Esc den anderen Programmen."""
@@ -111,7 +110,6 @@ def test_escape_cancels_recording(rig, key):
     assert rig.keys.tap("esc"), "Esc bleibt nach dem Abbrechen abgefangen"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Thread A: Fehler melden und erneut versuchen")
 @pytest.mark.parametrize("restart", [False, True], ids=["gleich", "nach Neustart"])
 def test_failed_recognition_can_be_retried(rig, restart):
     """Die lokale Erkennung scheitert: Fehler statt Erfolgsmeldung, danach rettet das Tray den
@@ -139,7 +137,6 @@ def test_failed_recognition_can_be_retried(rig, restart):
     assert mistral.requests == []
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Thread A: Verlauf")
 def test_history_can_be_switched_off(rig):
     """Diktate stehen im Verlauf. Ist er aus, steht der Text in keiner einzigen Datei."""
     rig.start()
