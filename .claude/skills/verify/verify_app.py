@@ -230,7 +230,7 @@ def run_overlay(out):
     for percent in (100, 125, 150, 200, "ersatz"):
         spare = percent == "ersatz"  # Windows lehnt die Transparenz ab: Das Ersatzfenster muss einspringen
         scale = 1.0 if spare else percent / 100
-        overlay._screen = lambda scale=scale: (scale, screen()[1])
+        overlay._screen = lambda *_args, scale=scale: (scale, *screen()[1:])
         if spare:
             logging.disable()  # die Meldung dazu ist hier gewollt
             overlay.user32.UpdateLayeredWindow = lambda *_args: 0

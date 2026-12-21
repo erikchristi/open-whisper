@@ -122,18 +122,21 @@ def _checked(result):
     return result
 
 
-def _screen():
-    """(Skalierung, Arbeitsfläche ohne Taskleiste) des Bildschirms mit dem aktiven Fenster.
+def _screen(monitor=None):
+    """(Skalierung, Arbeitsfläche ohne Taskleiste, Bildschirm).
+
+    Ohne Angabe, oder wenn es den angegebenen Bildschirm nicht mehr gibt: der mit dem aktiven Fenster.
 
     Fragt nur, wo dieses Fenster steht, nicht welches es ist (das darf nur flow.context).
     """
-    monitor = user32.MonitorFromWindow(user32.GetForegroundWindow(), 1)  # ohne Fenster: Hauptbildschirm
     info = MONITORINFO(cbSize=ctypes.sizeof(MONITORINFO))
-    _checked(user32.GetMonitorInfoW(monitor, info))
+    if not (monitor and user32.GetMonitorInfoW(monitor, info)):
+        monitor = user32.MonitorFromWindow(user32.GetForegroundWindow(), 1)  # ohne Fenster: Hauptbildschirm
+        _checked(user32.GetMonitorInfoW(monitor, info))
     dpi_x, dpi_y = wintypes.UINT(), wintypes.UINT()
     shcore.GetDpiForMonitor(monitor, 0, dpi_x, dpi_y)
     work = info.rcWork
-    return dpi_x.value / 96, (work.left, work.top, work.right, work.bottom)
+    return dpi_x.value / 96, (work.left, work.top, work.right, work.bottom), monitor
 
 
 def _animations_enabled():
@@ -506,7 +509,8 @@ class Overlay:
         self._morph = (None, None, 0.0)  # (von Größe, zu Größe, Beginn)
         self._alpha = 0.0
         self._frame_at = 0.0
-        self._scale, self._work = 1.0, (0, 0, 0, 0)
+        self._scale, self._work, self._monitor = 1.0, (0, 0, 0, 0), None
+        self._placed_at = 0.0
         self._animate = True
         self._layered = self._tk_window = None
         try:
@@ -629,9 +633,11 @@ class Overlay:
             self._present(self._picture, self._size, 1.0)
             return True
 
-        if view != self._shown:
+        if view != self._shown or now - self._placed_at > 1:  # Taskleiste und Bildschirme können sich ändern
             with self.win.real_pixels():
-                self._scale, self._work = _screen()
+                self._scale, self._work, self._monitor = _screen(self._monitor if view == self._shown else None)
+            self._placed_at = now
+        if view != self._shown:
             self._animate = _animations_enabled()
             # aus dem Nichts erscheint die Pille im Ganzen, sonst nur ihr neuer Inhalt
             self._shown, self._shown_since = view, now if not hidden else now - MORPH
