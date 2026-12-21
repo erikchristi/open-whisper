@@ -15,19 +15,20 @@ enthalten.
 import http.client
 import ipaddress
 import json
+import random
 import re
 import socket
 import ssl
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from flow import secrets
 
 MAX_REPLY = 4_000_000  # Byte; mehr liefert kein redlicher Anbieter
-RETRY_WAITS = (1, 2)   # s; bei "zu viele Anfragen"
 
 
 class Provider(NamedTuple):
@@ -76,7 +77,7 @@ def list_models(provider, cfg, key=None):
     nicht gespeicherten provider_urls. Scheitert es, kommt ProviderError mit einer Meldung für
     den Nutzer. Dauert höchstens etwa polish_timeout_seconds.
     """
-    reply = _request(provider, cfg, _key(provider, key), "/models", None, _deadline(cfg))
+    reply = _bounded(cfg, lambda deadline: _request(provider, cfg, _key(provider, key), "/models", None, deadline))
     found = reply.get("data")
     if not isinstance(found, list):
         raise ProviderError("Der Anbieter liefert keine Modell-Liste")
@@ -98,12 +99,13 @@ def test_connection(provider, model, cfg, key=None):
     model: leer = Vorgabe des Anbieters. key und cfg wie bei list_models(). Löst nie eine
     Exception aus und dauert höchstens etwa polish_timeout_seconds.
     Meldungen z. B. "Verbindung steht, Antwort nach 0,8 s", "API-Key abgelehnt", "Modell
-    unbekannt", "Anbieter nicht erreichbar", "Kein Guthaben", "Zeitüberschreitung".
+    unbekannt", "Anbieter nicht erreichbar", "Kein Guthaben oder Tarif beim Anbieter", "Zeitüberschreitung".
     """
     started = time.monotonic()
     try:
         messages = [{"role": "user", "content": "Antworte nur mit: ok"}]
-        chat(provider, model, messages, 1000, cfg, _key(provider, key), _deadline(cfg), retries=())
+        key = _key(provider, key)
+        _bounded(cfg, lambda deadline: chat(provider, model, messages, 1000, cfg, key, deadline, patient=False))
     except ProviderError as exc:
         return False, str(exc)
     return True, f"Verbindung steht, Antwort nach {time.monotonic() - started:.1f} s".replace(".", ",")
@@ -112,8 +114,18 @@ def test_connection(provider, model, cfg, key=None):
 test_connection.__test__ = False  # sonst hält pytest die Funktion für einen Test
 
 
-def _deadline(cfg):
-    return time.monotonic() + cfg["polish_timeout_seconds"]
+def _bounded(cfg, job):
+    """job(deadline) in einem eigenen Thread. So endet das Warten auch dann pünktlich, wenn der
+    Server Kopfzeilen tröpfelt oder die Namensauflösung hängt; das bemerkt kein Socket-Timeout."""
+    seconds = cfg["polish_timeout_seconds"]
+    pool = ThreadPoolExecutor(1)
+    try:
+        return pool.submit(job, time.monotonic() + seconds).result(seconds)
+    except TimeoutError:
+        problem = ProviderError("Zeitüberschreitung")
+    finally:
+        pool.shutdown(wait=False)
+    raise problem
 
 
 def _key(provider, key):
@@ -122,13 +134,14 @@ def _key(provider, key):
 
 # ---- Chat-Anfrage ----
 
-def chat(provider, model, messages, max_tokens, cfg, key, deadline, retries=RETRY_WAITS):
+def chat(provider, model, messages, max_tokens, cfg, key, deadline, patient=True):
     """Eine Anfrage ohne Streaming. Ergebnis: der Antworttext. ProviderError, wenn keiner oder
-    nur ein Teil davon ankam. deadline: Zeitpunkt auf der Uhr time.monotonic()."""
+    nur ein Teil davon ankam. deadline: Zeitpunkt auf der Uhr time.monotonic().
+    patient: bei "zu viele Anfragen" bis dahin immer wieder versuchen."""
     template = _template(provider)
     needed = {"model": model or template.model, "messages": messages}
     body = {**needed, template.max_tokens: max_tokens, **template.extras}
-    waits = list(retries)
+    pause = 1
     while True:
         try:
             return _content(_request(provider, cfg, key, "/chat/completions", body, deadline))
@@ -136,10 +149,13 @@ def chat(provider, model, messages, max_tokens, cfg, key, deadline, retries=RETR
             if body == needed:
                 raise
             body = needed  # ein anderes Modell kennt vielleicht eine der Besonderheiten nicht
-        except _Busy:
-            if not waits or time.monotonic() + waits[0] >= deadline:
+        except _Busy as busy:
+            # gestreut, sonst kämen alle Abschnitte wieder im selben Moment
+            wait = max(busy.wait, pause * random.uniform(0.5, 1.5))
+            if not patient or time.monotonic() + wait >= deadline:
                 raise
-            time.sleep(waits.pop(0))
+            time.sleep(wait)
+            pause = min(pause * 1.5, 4)
 
 
 def _content(reply):
@@ -165,7 +181,11 @@ class _Rejected(ProviderError):
 
 
 class _Busy(ProviderError):
-    """Zu viele Anfragen in kurzer Zeit (429)."""
+    """Zu viele Anfragen in kurzer Zeit (429). wait: So viele Sekunden verlangt der Anbieter Pause."""
+
+    def __init__(self, wait):
+        super().__init__("Zu viele Anfragen, bitte kurz warten")
+        self.wait = wait
 
 
 class _Unsafe(Exception):
@@ -233,7 +253,7 @@ def _request(provider, cfg, key, path, body, deadline):
             reply = json.loads(_read(response, deadline))
         problem = None if isinstance(reply, dict) else ProviderError("Unverständliche Antwort")
     except urllib.error.HTTPError as exc:
-        problem = _http_problem(exc)
+        problem = _http_problem(exc, deadline)
     except Exception as exc:
         problem = ProviderError(_network_problem(exc))
     if problem:  # erst hier auslösen, sonst hinge die ursprüngliche Exception (mit Key?) daran
@@ -270,27 +290,29 @@ def _network_problem(exc):
 
 UNKNOWN_MODEL = re.compile(r"model[^\n]{0,120}(not (found|exist|supported)|(does not|doesn't) exist|decommissioned)"
                            r"|(invalid|unknown)[ _]model|model_not_found", re.IGNORECASE)
-NO_CREDIT = re.compile(r"insufficient[ _](quota|balance|credit|funds)|exceeded your current quota|credit balance",
-                       re.IGNORECASE)
+# "exceeded your current quota" allein genügt nicht: So meldet Google auch zu viele Anfragen
+NO_CREDIT = re.compile(r"insufficient[ _](quota|balance|credit|funds)|credit balance|need a subscription", re.IGNORECASE)
+RETRY_IN = re.compile(r"retry in (\d{1,5}(?:\.\d+)?) ?s", re.IGNORECASE)  # Google schreibt die Pause in den Text
 
 
-def _http_problem(error):
+def _http_problem(error, deadline):
     """Deutet die Fehlerantwort. Ihr Text wird nur durchsucht und nie weitergegeben."""
     try:
-        text = error.read(20_000).decode("utf-8", "replace")
+        text = _read(error, deadline).decode("utf-8", "replace")
     except Exception:
         text = ""
     code = error.code
+    if code == 402 or NO_CREDIT.search(text):
+        return ProviderError("Kein Guthaben oder Tarif beim Anbieter")
     if code == 401 or re.search(r"api[ _]key[ _](not valid|invalid)|invalid[ _]api[ _]key", text, re.IGNORECASE):
         return ProviderError("API-Key abgelehnt")
-    if code == 402 or NO_CREDIT.search(text):
-        return ProviderError("Kein Guthaben beim Anbieter")
     if code in (400, 403, 404, 422) and UNKNOWN_MODEL.search(text):
         return ProviderError("Modell unbekannt")
     if code == 404:
         return ProviderError("Adresse oder Modell nicht gefunden")
     if code == 429:
-        return _Busy("Zu viele Anfragen, bitte kurz warten")
+        wait = re.fullmatch(r"(\d{1,5}(?:\.\d+)?)", error.headers.get("Retry-After", "")) or RETRY_IN.search(text)
+        return _Busy(float(wait[1]) if wait else 0)
     if code in (400, 422):
         return _Rejected("Anfrage abgelehnt, passt das Modell?")
     if code == 403:
