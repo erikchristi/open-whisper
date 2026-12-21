@@ -9,26 +9,32 @@ import re
 
 MARK = 0xE000  # Beginn der Unicode-Zeichen zur freien Verwendung: kommt in Diktaten nicht vor
 MARKS = "\ue000-\uf8ff"
-GAP = rf"[^\w{MARKS}]{{1,3}}"  # zwischen zwei Wörtern: Leerzeichen, Bindestrich, Komma ...
-EDGES = ".,;:!?\"'()„“”"
+GAP = rf"[^\w{MARKS}.!?…\n]{{1,3}}"  # zwischen zwei Wörtern: Leerzeichen, Bindestrich, Komma, aber kein Satzende
+EDGES = ",;:!?\"'()„“”"
+ENFORCED = 4  # ab so vielen Zeichen gilt eine Schreibweise auch ohne "heard"; "it" bleibt neben "IT" möglich
 
 
 def _words(phrase):
-    """Die Wörter einer Wortgruppe, klein und ohne Satzzeichen am Rand; "c++" und "z.b" bleiben ganz."""
-    return tuple(word for word in (part.strip(EDGES) for part in phrase.casefold().split()) if word)
+    """Die Wörter einer Wortgruppe, klein und ohne Satzzeichen am Rand; "c++", "z.b" und "dr." bleiben ganz."""
+    return tuple(word for word in (part.strip(EDGES) for part in phrase.lower().strip(EDGES + ". ").split()) if word)
+
+
+def _pattern(words):
+    """Regex für eine Wortgruppe. Der Punkt einer Abkürzung ("dr. müller") darf fehlen."""
+    return GAP.join(re.escape(word.rstrip(".")) + r"\.?" * word.endswith(".") for word in words)
 
 
 def _replace(text, targets, replacement):
-    """Ersetzt ganze Wortgruppen durch replacement(Fund, Ziel). targets: {_words(Wortgruppe): Ziel}.
+    """Ersetzt ganze Wortgruppen durch replacement(Treffer, Ziel). targets: {_words(Wortgruppe): Ziel}.
 
     Alles in einem Durchgang, längste Wortgruppe zuerst: Eingesetztes wird nicht nochmal ersetzt.
     """
     phrases = sorted(targets.keys() - {()}, key=lambda words: -len("".join(words)))
     if not phrases:
         return text
-    options = "|".join(f"({GAP.join(map(re.escape, words))})" for words in phrases)
+    options = "|".join(f"({_pattern(words)})" for words in phrases)
     return re.sub(rf"(?<!\w)(?:{options})(?!\w)",
-                  lambda match: replacement(match[0], targets[phrases[match.lastindex - 1]]), text, flags=re.IGNORECASE)
+                  lambda match: replacement(match, targets[phrases[match.lastindex - 1]]), text, flags=re.IGNORECASE)
 
 
 # ---- Wörterbuch ----
@@ -50,15 +56,23 @@ def terms(dictionary):
 def apply_dictionary(text, dictionary):
     """Ersetzt Gehörtes durch die gewünschte Schreibweise.
 
-    Zweimal angewendet ändert sich nichts mehr: Was schon richtig dasteht, wird erkannt und
-    bleibt, auch wenn es selbst Gehörtes enthält ("Logik Fusion GmbH" bei "logik fusion").
+    Auch die Schreibweise selbst wird gesucht: "logikfusion" wird "Logikfusion", und "Logik Fusion
+    GmbH" bleibt ganz, obwohl "logik fusion" darin vorkommt. Kurzes wie "IT" bleibt dabei, wie es
+    dasteht, sonst würde jedes "it" groß. Zweimal angewendet ändert sich nichts mehr.
     """
     entries = list(_entries(dictionary))
     targets = {_words(heard): write for write, all_heard in entries for heard in all_heard}
     for write, _heard in entries:
         if targets.get(_words(write)) != write:
-            targets[_words(write)] = None  # so lassen, wie es dasteht
-    return _replace(text, targets, lambda found, write: write or found)
+            targets[_words(write)] = write if len(write) >= ENFORCED else None  # None: nicht anfassen
+
+    def correct(match, write):
+        if write is None:
+            return match[0]
+        doubled = write.endswith(".") and text.startswith(".", match.end())  # "z. B." vor einem Punkt
+        return write[:-1] if doubled else write
+
+    return _replace(text, targets, correct)
 
 
 # ---- Snippets ----
@@ -68,7 +82,7 @@ def hide_snippets(text, snippets, hidden):
     texts = {_words(s["trigger"]): s["text"] for s in snippets
              if isinstance(s, dict) and isinstance(s.get("trigger"), str) and isinstance(s.get("text"), str) and s["text"]}
 
-    def hide(_found, snippet):
+    def hide(_match, snippet):
         hidden.append(snippet)
         return chr(MARK + len(hidden) - 1)
 
