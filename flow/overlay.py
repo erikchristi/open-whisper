@@ -46,7 +46,7 @@ N_BARS, BAR_W, BAR_STEP, BAR_MAX = 28, 2, 4, 18
 
 FADE_IN, FADE_OUT, MORPH = 0.14, 0.20, 0.18  # s
 HINT_SECONDS = 4     # so lange steht der Esc-Hinweis am Anfang einer Aufnahme
-LAST_SECONDS = 60    # ab hier zählt die Zeit rückwärts
+LAST_SECONDS = 60    # ab hier zählt die Zeit rückwärts, bei kurzem Zeitlimit ab der Hälfte
 FRAME_MS = 15        # während eines Übergangs
 NEXT_MS = {"busy": 50, "record": 250}  # sonst; bei der Aufnahme geben die Pegel den Takt vor
 RETRY = "erneut versuchen"  # darf beim Kürzen nie verloren gehen
@@ -444,7 +444,7 @@ def _wave(levels, shift, scale):
 
 
 def _recording(scale, wave, elapsed, remaining, glow):
-    last = remaining is not None and remaining <= LAST_SECONDS
+    last = remaining is not None and remaining <= min(LAST_SECONDS, (elapsed + remaining) / 2)
     timer = f"noch {_clock(math.ceil(max(0.0, remaining)))}" if last else _clock(elapsed)
     hint = 0.0 if last else min(1.0, max(0.0, (HINT_SECONDS - elapsed) / 0.3))
     x_wave = PADDING + 8 + 12
