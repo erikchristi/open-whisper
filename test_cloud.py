@@ -108,8 +108,7 @@ def test_polish_request_contains_terms_but_no_snippet(rig):
 
 
 @pytest.mark.parametrize("settings", [
-    pytest.param({"asr": "mistral"}, id="Erkennung", marks=pytest.mark.xfail(
-        strict=True, raises=AssertionError, reason="Thread B: Mistral-Erkennung, ohne sie beweist der Test nichts")),
+    pytest.param({"asr": "mistral"}, id="Erkennung"),
     pytest.param({"polish": True}, id="Glaettung", marks=pytest.mark.xfail(
         strict=True, raises=AssertionError, reason="Thread C: Glättung, ohne sie beweist der Test nichts")),
 ])
@@ -136,7 +135,6 @@ def test_key_never_leaks(rig, caplog, capfd, settings):
 
 # ---- Erkennung durch Mistral ----
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Thread B: Mistral-Erkennung")
 def test_mistral_recognition(rig):
     """Einstellung „Mistral“: Der Text kommt vom Server, das Wörterbuch geht mit."""
     provider = rig.provider("mistral", KEY)
@@ -150,7 +148,6 @@ def test_mistral_recognition(rig):
     assert "Logikfusion" in " ".join(bias)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Thread B: Mistral-Erkennung mit lokalem Ersatz")
 @pytest.mark.parametrize("problem", ["500", "server aus", "keine Antwort", "kein Key"])
 def test_mistral_outage_falls_back_to_local(rig, problem):
     """Erst klappt Mistral, dann fällt es aus: Dieselbe Aufnahme wird lokal erkannt."""
