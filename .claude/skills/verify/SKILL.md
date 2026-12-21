@@ -20,9 +20,9 @@ eigenen Block.
 
 - **`app.py` oder `start_diktat.bat` nicht von Hand starten.** Die App belegt F8/F9 systemweit, öffnet
   das Mikrofon, fügt in das aktive Fenster ein und legt beim ersten Start `Open-Whisper.lnk` auf
-  Desktop und Startmenü an. Eine vorhandene Verknüpfung des Nutzers würde dabei überschrieben.
+  Desktop und Startmenü an.
   Auch eine kaputte oder fehlende `config.json` löst das aus, denn der Standardwert von
-  `shortcuts_prompted` ist `false`.
+  `shortcuts_prompted` ist `false`. Vorhandene Verknüpfungen überschreibt die App nicht.
 - Stattdessen `verify_app.py` nehmen. Es startet die App auf einem eigenen, unsichtbaren
   Windows-Desktop und stoppt nur Prozesse, die es selbst gestartet hat.
 - Einstellungen, Verlauf und Keys des Nutzers bleiben außen vor: `verify_app.py` setzt `APPDATA` und
@@ -93,7 +93,8 @@ und `diktat.log` liegen in `out/`.
 
 ## 4. Was scheitern soll
 
-`stille` und `nur_angetippt` aus Schritt 3 gehören dazu: Pille `Nichts erkannt`, Eingefügt `nichts`.
+`stille` und `nur_angetippt` aus Schritt 3 gehören dazu: Pille `Nichts erkannt` und `Zu kurz`, Eingefügt
+beide Male `nichts`.
 
 Falscher Modellname, muss sauber gemeldet werden:
 
@@ -114,11 +115,8 @@ Dasselbe in der App: Diktat ohne Modell.
 cd /c/Temp/ow-verify && .venv/Scripts/python.exe .claude/skills/verify/verify_app.py diktat out --modell gibt-es-nicht; echo "exit=$?"
 ```
 
-Richtig wäre: Pille `Fehler: Modell nicht geladen ...`, nichts eingefügt, `exit=0`. **Heute kommt
-`[FEHLER] modell_fehlt`, `App hängt im Zustand 'transcribing'`, `exit=1`.** Das ist ein echter Fehler in
-`App._worker` (`app.py`): `exc` ist weg, wenn das Lambda in der UI-Queue läuft (`NameError` in
-`out/diktat.log`). Nach jedem Fehler beim Erkennen oder Einfügen nimmt die App keine Diktate mehr an.
-Ist er behoben, diesen Absatz löschen.
+Erwartet: `[OK] modell_fehlt`, Pille `Fehler: Modell nicht geladen ... Aufnahme gesichert`, nichts eingefügt,
+`exit=0`.
 
 Für eine eigene Änderung den passenden Fehlerfall ergänzen, nicht nur diese wiederholen.
 
@@ -147,14 +145,19 @@ Einzelbilder als `overlay_*.png`). Erwartet: `exit=0`, `nach hide() ausgeblendet
 | `flow/tray.py` | `start` (nur: startet ohne Absturz) | |
 | `setup.bat`, `requirements.txt` | Schritt 1 bis 3 komplett neu | |
 
-Config, kaputte Datei. Erwartet: Meldung `config.json konnte nicht gelesen werden`, dann `True`.
+Config, kaputte Datei. Die App liest `config.json`, darüber `%APPDATA%\open-whisper\settings.json`, und
+schreibt nur die zweite. Erwartet: erst zwei Meldungen `... konnte nicht gelesen werden`, dann `True`; danach
+`... ist kaputt`, `True`, und neben der neuen `settings.json` liegt die kaputte als `settings.kaputt-*.json`.
 
 ```bash
 cd /c/Temp/ow-verify && mkdir -p out && export PYTHONIOENCODING=utf-8 APPDATA=C:/Temp/ow-verify/out/profil PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring
 .venv/Scripts/python.exe -c "
 import pathlib, flow.config as c
 p = pathlib.Path('out/kaputt.json'); p.write_text('{kaputt')
-print(c.load_config(p) == c.DEFAULTS)"
+c.data_dir().mkdir(parents=True, exist_ok=True); (c.data_dir() / 'settings.json').write_text('{kaputt')
+print(c.load_config(p) == c.DEFAULTS)
+print(c.save_settings({'max_seconds': 60}), *(f.name for f in c.data_dir().iterdir()))"
+rm -r out/profil/open-whisper
 ```
 
 Verknüpfungen, in ein Wegwerf-Profil statt auf den echten Desktop. Erwartet: `True True` und zwei

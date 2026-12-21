@@ -321,10 +321,11 @@ def run_diktat(out, model):
             failures.append(name)
             print(f"\n[FEHLER] {name}: Taste startet keine Aufnahme (Zustand {app.state!r})")
             return
-        half = len(audio) // 2
-        mic.play(audio[:half])
-        snap(f"{name}_aufnahme")
-        mic.play(audio[half:])
+        if len(audio):  # sonst nur antippen: play() und snap() dauern länger als ein Antippen
+            half = len(audio) // 2
+            mic.play(audio[:half])
+            snap(f"{name}_aufnahme")
+            mic.play(audio[half:])
         if hold:
             key(ptt, "up")
         else:
@@ -359,7 +360,7 @@ def run_diktat(out, model):
                 case("f8_halten", speech, True, True, "Eingefügt")
                 case("f9_umschalten", speech, False, True, "Eingefügt")
                 case("stille", np.zeros(rate * 2, dtype=np.float32), True, False, "Nichts erkannt")
-                case("nur_angetippt", np.zeros(0, dtype=np.float32), True, False, "")
+                case("nur_angetippt", np.zeros(0, dtype=np.float32), True, False, "Zu kurz")
         except Exception as exc:  # sonst liefe die App ohne Treiber endlos weiter
             failures.append(repr(exc))
             print(f"FEHLER im Ablauf: {exc!r}")
