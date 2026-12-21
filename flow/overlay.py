@@ -600,7 +600,8 @@ class Overlay:
         except Exception:
             if self.win is not self._layered:
                 raise
-            log.exception("Glatte Pille nicht möglich, das Ersatzfenster springt ein")
+            if not self._failing:
+                log.exception("Glatte Pille nicht möglich, das Ersatzfenster springt ein")
             self._vanish()
             self.win = self._fallback()
             return self._frame(view, now)
