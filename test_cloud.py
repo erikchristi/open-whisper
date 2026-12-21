@@ -14,7 +14,6 @@ RAW = "heute kommt die rechnung"
 
 # ---- Glättung ----
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Thread C: Glättung")
 def test_polished_text_is_pasted(rig):
     """Gutfall: Der geglättete Text wird eingefügt, ohne Hinweis auf einen Ausfall."""
     provider = rig.provider("mistral", KEY)
@@ -35,7 +34,6 @@ BAD_ANSWERS = {
 }
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Thread C: Rohtext mit Hinweis, wenn Glätten scheitert")
 @pytest.mark.parametrize("problem", ["server aus", "keine Antwort", "401", "kein JSON", *BAD_ANSWERS])
 def test_raw_text_survives_polish_failure(rig, problem):
     """Egal, was beim Glätten schiefgeht: Der Rohtext kommt unverändert an, mit Hinweis."""
@@ -53,7 +51,6 @@ def test_raw_text_survives_polish_failure(rig, problem):
     assert rig.overlay.shows("ohne Glättung"), "Hinweis 'ohne Glättung' fehlt"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Thread C: Glättung in Abschnitten")
 def test_long_text_loses_only_the_failing_section(rig):
     """Langer Text geht in Abschnitten hinaus. Scheitert einer, bleibt nur dieser roh."""
     def polish(text):
@@ -78,7 +75,6 @@ def test_long_text_loses_only_the_failing_section(rig):
 
 # ---- Was den Rechner verlässt ----
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Thread C: Glättung, ohne sie beweist der Test nichts")
 def test_local_recognition_sends_no_audio(rig):
     """Einstellung „Lokal“: Nur Text verlässt den Rechner, kein einziges Stück Aufnahme."""
     provider = rig.provider("mistral", KEY)
@@ -93,7 +89,6 @@ def test_local_recognition_sends_no_audio(rig):
         assert b"input_audio" not in request.body
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Thread C: Glättung mit Wörterbuch und Snippets")
 def test_polish_request_contains_terms_but_no_snippet(rig):
     """Beim Glätten gehen die Wörterbuch-Begriffe mit, der Snippet-Text bleibt hier."""
     provider = rig.provider("mistral", KEY)
@@ -110,8 +105,7 @@ def test_polish_request_contains_terms_but_no_snippet(rig):
 @pytest.mark.parametrize("settings", [
     pytest.param({"asr": "mistral"}, id="Erkennung", marks=pytest.mark.xfail(
         strict=True, raises=AssertionError, reason="Thread B: Mistral-Erkennung, ohne sie beweist der Test nichts")),
-    pytest.param({"polish": True}, id="Glaettung", marks=pytest.mark.xfail(
-        strict=True, raises=AssertionError, reason="Thread C: Glättung, ohne sie beweist der Test nichts")),
+    pytest.param({"polish": True}, id="Glaettung"),
 ])
 def test_key_never_leaks(rig, caplog, capfd, settings):
     """Der Key steht in keiner Datei, keinem Log, keiner Ausgabe und nicht in der Pille, auch
@@ -185,7 +179,6 @@ def test_two_providers_get_only_their_own_key(rig):
     assert not any(b"sk-mistral" in r.raw for r in openai.requests)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Thread C: Glättung mit Anbieterwahl")
 def test_new_key_and_provider_apply_to_next_dictation(rig):
     """Erst den Key ersetzt, dann den Anbieter gewechselt, ohne Neustart: Es gilt sofort das
     Neue, samt Modell, und der neue Anbieter sieht keinen alten Key."""
@@ -209,7 +202,6 @@ def test_new_key_and_provider_apply_to_next_dictation(rig):
     assert not any(b"sk-alt" in r.raw or b"sk-ersetzt" in r.raw for r in new.requests)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Thread C: Glättung mit Anbieterwahl")
 @pytest.mark.parametrize("name, asked", [("groq", False), ("custom", True)])
 def test_provider_without_key(rig, name, asked):
     """Ohne Key wird niemand gefragt, nur der eigene Server (z. B. Ollama) darf ohne arbeiten."""
