@@ -13,21 +13,34 @@ import time
 
 import numpy as np
 import sounddevice as sd
+import soxr
 
 log = logging.getLogger(__name__)
 
 PROBE_TIMEOUT = 1.0  # s: Wartezeit auf den ersten Callback nach dem Öffnen
 DEAD_AFTER = 1.5     # s: ohne Callback gilt ein "aktiver" Stream als tot
+WARN_BEFORE = 60     # s: so lange vor dem Zeitlimit kommt on_warning
 
 
 def resample(audio, src_rate, dst_rate):
-    """Lineares Resampling — für Spracherkennung ausreichend."""
-    if src_rate == dst_rate or len(audio) == 0:
-        return audio.astype(np.float32, copy=False)
-    n_dst = int(len(audio) * dst_rate / src_rate)
-    x_src = np.linspace(0.0, 1.0, len(audio), endpoint=False)
-    x_dst = np.linspace(0.0, 1.0, n_dst, endpoint=False)
-    return np.interp(x_dst, x_src, audio).astype(np.float32)
+    """Rechnet Mono-Audio auf eine andere Abtastrate um.
+
+    Mit Tiefpass: Was die Zielrate nicht darstellen kann (bei 16 kHz alles über 8 kHz), fällt
+    weg. Ohne ihn erschiene es gespiegelt mitten in der Sprache, etwa 10 kHz als 6 kHz.
+    """
+    return _resample_chunks([audio], src_rate, dst_rate)
+
+
+def _resample_chunks(chunks, src_rate, dst_rate):
+    """Wie resample(), für einen Ton in Blöcken. Er wird vorher nicht zusammengefügt: 20 Minuten
+    in 48 kHz sind 230 MB, die sonst doppelt im Speicher lägen."""
+    if src_rate == dst_rate:
+        parts = chunks
+    else:
+        stream = soxr.ResampleStream(src_rate, dst_rate, 1, dtype="float32")
+        parts = [stream.resample_chunk(chunk.astype(np.float32, copy=False)) for chunk in chunks]
+        parts.append(stream.resample_chunk(np.zeros(0, dtype=np.float32), last=True))
+    return np.concatenate(parts).astype(np.float32, copy=False) if parts else np.zeros(0, dtype=np.float32)
 
 
 class Recorder:
@@ -35,7 +48,9 @@ class Recorder:
 
     Der Callback läuft permanent, füttert einen Ringpuffer von pre_roll_seconds Länge
     und misst den aktuellen Pegel (self.level, RMS) für das VU-Meter. on_limit wird
-    (einmalig, aus dem Audio-Thread) gerufen, wenn max_seconds erreicht ist.
+    (einmalig, aus dem Audio-Thread) gerufen, wenn max_seconds erreicht ist, on_warning(Sekunden)
+    ebenso WARN_BEFORE Sekunden davor. Gezählt wird der aufgenommene Ton, nicht die Uhr. Ist
+    max_seconds nicht länger als WARN_BEFORE, gibt es keine Warnung.
     """
 
     def __init__(self, sample_rate=16000, input_device=None, max_seconds=120,
@@ -46,6 +61,7 @@ class Recorder:
         self.max_seconds = max_seconds
         self.pre_roll_seconds = pre_roll_seconds
         self.on_limit = on_limit
+        self.on_warning = None                  # on_warning(Sekunden bis zum Zeitlimit)
         self.level = 0.0                        # RMS des letzten Callbacks (VU-Meter)
         self.device_label = "kein Gerät"
         self._configure_frames()
@@ -56,12 +72,14 @@ class Recorder:
         self._frames = 0
         self._collecting = False
         self._limit_fired = False
+        self._warning_fired = False
         self._last_data = 0.0                   # time.monotonic() des letzten Callbacks
         self._lock = threading.Lock()
 
     def _configure_frames(self):
         self.pre_roll_frames = int(self.pre_roll_seconds * self.capture_rate)
         self.max_frames = int(self.max_seconds * self.capture_rate)
+        self.warn_frames = self.max_frames - WARN_BEFORE * self.capture_rate  # <= 0: keine Warnung
 
     @property
     def is_recording(self):
@@ -182,18 +200,20 @@ class Recorder:
                 return
             self._chunks = list(self._pre_roll)
             self._frames = sum(len(c) for c in self._chunks)
-            self._limit_fired = False
+            self._limit_fired = self._warning_fired = False
             self._collecting = True
         log.info("Aufnahme gestartet (Pre-Roll: %.2f s)", self._frames / self.capture_rate)
 
     def stop(self):
         """Beendet das Sammeln und liefert das Audio (auf sample_rate resampelt);
-        der Stream bleibt offen."""
+        der Stream bleibt offen.
+
+        Scheitert die Umrechnung (etwa weil der Speicher voll ist), bleibt die Aufnahme bis zum
+        nächsten start() erhalten, und stop() darf erneut gerufen werden."""
         with self._lock:
             self._collecting = False
-            chunks, self._chunks = self._chunks, []
-        audio = np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
-        audio = resample(audio, self.capture_rate, self.sample_rate)
+        audio = _resample_chunks(self._chunks, self.capture_rate, self.sample_rate)
+        self._chunks = []
         log.info("Aufnahme beendet: %.1f s", len(audio) / self.sample_rate)
         return audio
 
@@ -203,7 +223,7 @@ class Recorder:
         self._last_data = time.monotonic()
         chunk = indata.mean(axis=1) if indata.shape[1] > 1 else indata[:, 0].copy()
         self.level = float(np.sqrt(np.mean(chunk * chunk)))
-        fire_limit = False
+        fire_limit = fire_warning = False
         with self._lock:
             self._pre_roll.append(chunk)
             self._pre_roll_held += len(chunk)
@@ -218,6 +238,10 @@ class Recorder:
                 else:
                     self._chunks.append(chunk)
                     self._frames += len(chunk)
+                    if 0 < self.warn_frames <= self._frames and not self._warning_fired:
+                        self._warning_fired = fire_warning = True
+        if fire_warning and self.on_warning:
+            self.on_warning(WARN_BEFORE)
         if fire_limit:
             log.info("Zeitlimit erreicht (%d s)", self.max_frames // self.capture_rate)
             if self.on_limit:
