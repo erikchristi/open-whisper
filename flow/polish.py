@@ -4,6 +4,7 @@ Reihenfolge: Snippets verstecken, Wörterbuch anwenden, Abschnitte gleichzeitig 
 Antworten prüfen, Snippets einsetzen. Was sich nicht glätten lässt, bleibt roh.
 """
 
+import difflib
 import logging
 import re
 import time
@@ -115,7 +116,7 @@ def _polish_section(section, cfg, style, key, deadline):
     provider, dictionary = cfg["provider"], cfg["dictionary"]
     reply = providers.chat(provider, cfg["models"].get(provider), _messages(sent, dictionary, style),
                            len(sent) // 2 + 1000, cfg, key, deadline)
-    polished = textrules.decode_marks(reply, section)
+    polished = textrules.decode_marks(unwrap(reply, sent), section)
     if polished is None or not plausible(section, polished):
         raise providers.ProviderError("Antwort unbrauchbar")
     return textrules.apply_dictionary(polished, dictionary)  # falls das Modell Begriffe anders schreibt
@@ -137,7 +138,9 @@ def _messages(text, dictionary, style):
 
 # ---- Abschnitte ----
 
-SENTENCE_END = re.compile(r"(?:(?<=[^\W\d_]{3}[.…])|(?<=[!?]))\s+")  # "z. B.", "Dr." und "3." enden keinen Satz
+# Wörter bis zwei Buchstaben ("z. B.", "Dr.", "ca.") und Zahlen ("3. Mai") beenden keinen Satz, diese auch nicht:
+NO_END = "".join(rf"(?<!\b{word}\.)" for word in "bzw usw ggf evtl etc vgl inkl exkl tel prof mio mrd str abs art".split())
+SENTENCE_END = re.compile(rf"(?:(?<=[^\W\d_]{{3}}[.…]){NO_END}|(?<=[!?]))\s+", re.IGNORECASE)
 SPACE = re.compile(r"\s+")
 
 
@@ -162,33 +165,76 @@ def split_sections(text):
 
 # ---- Prüfung der Antwort ----
 
-FILLERS = {"äh", "ähm", "öh", "öhm", "hm", "hmm", "mhm", "um", "uh", "uhm", "also", "so", "ja", "nein"}
-PREAMBLE = re.compile(r"(hier (ist|sind|kommt)|gern|klar|natürlich|sicher|here is|here's|sure)\b[^\n]*:\s*\n", re.IGNORECASE)
+EDITED = r"(?P<mark>korrigiert|geglättet|bereinigt|überarbeitet|corrected|cleaned|polished)"
+WRAPPERS = [re.compile(pattern, re.IGNORECASE | re.DOTALL) for pattern in (
+    r"(?P<mark>```)\w*\n(?P<text>.*?)\n?```",
+    r"(?P<mark>\*\*)(?P<text>[^*]*)\*\*",
+    r"(?P<mark>[\"„“»])(?P<text>[^\"„“”»«]*)[\"“”«]",
+    rf"[^\n:]{{0,40}}\b{EDITED}[^\n:]{{0,20}}:\**\s*(?P<text>.*)",  # "Hier ist der korrigierte Text:"
+    rf"(?P<text>.*?)\s*\([^()\n]*\b{EDITED}[^()\n]*\)",         # "(Text korrigiert)"
+)]
+
+
+def unwrap(reply, text):
+    """Entfernt, was Modelle gern um ihre Antwort legen, sofern es nicht im Diktat vorkommt."""
+    for _ in WRAPPERS:  # auch verschachtelt
+        for wrapper in WRAPPERS:
+            match = wrapper.fullmatch(reply)
+            if match and match["mark"].lower() not in text.lower():
+                reply = match["text"].strip()
+    return reply
+
+
+# Was beim Glätten verschwinden darf: Fülllaute, Korrekturwörter, diktierte Zeichen und doppelte Wörter
+CORRECTION = ("nein|nee|nö|ach|quatsch|sorry|moment|stopp?|korrektur|korrigiere|vielmehr|besser gesagt|ich meine"
+              "|no|wait|i mean")
+SPOKEN = re.compile(rf"\b({CORRECTION}|äh+m?|öh+m?|h+m+|mhm|uhm?|um|also|so|ja|neue[rn]? (absatz|zeile)"
+                    r"|komma|punkt|doppelpunkt|fragezeichen|ausrufezeichen|(\w+)(?= \3\b))\b")
+CORRECTED = re.compile(rf"\w\W+({CORRECTION})\b")  # nicht ganz am Anfang: "Nein, das geht nicht."
+NEGATION = re.compile(r"\b(nicht|nichts|kein\w*|nie|niemals|not|never|cannot|\w+n['’]t)\b")
+NUMBER_WORD = re.compile(r"\b(null|ein uhr|eins|einund|zwei|zwo|drei|dritt|vier|fünf|sech|sieb|acht(?!ung)|neun|zehn"
+                         r"|elf|zwölf|zwanzig|hundert|tausend|erste[nrsm]?\b|halb|(one|two|three|four|five|six|seven|eight|nine|ten)\b)")
+LIST_NUMBER = re.compile(r"^\s*\d+[.)]\s", re.MULTILINE)
+PREAMBLE = re.compile(r"(hier (ist|sind|kommt)|gern|klar|natürlich|sicher|here is|here's|sure)\b[^\n]*:\s*\n")
 
 
 def plausible(text, reply):
-    """Ist reply derselbe Text, nur geglättet? Fängt Antworten, Zusammenfassungen und Übersetzungen ab.
+    """Ist reply derselbe Text, nur geglättet? Sonst gilt der Rohtext: lieber ungeglättet als verfälscht."""
+    text, reply = text.lower(), reply.lower()
+    words = re.findall(r"[^\W\d_]+", text)
+    corrected = CORRECTED.search(text)
+    # Eine Selbstkorrektur darf ein kurzes Diktat auf ein Drittel kürzen, einen langen Text kaum
+    least = min(0.7, 0.3 + max(0, len(words) - 8) / 55) if corrected else 0.7
+    return (
+        least * _size(SPOKEN.sub(" ", text)) <= _size(reply) <= 1.25 * _size(text) + 15
+        and ("?" in reply or not text.rstrip().endswith("?"))            # Frage beantwortet
+        and (PREAMBLE.match(text) or not PREAMBLE.match(reply))          # Einleitung davor
+        and (corrected or NEGATION.search(reply) or not NEGATION.search(text))
+        and (NUMBER_WORD.search(text) or not _new_number(reply, text))   # "zwei" darf "2" werden
+        and all(_familiar(line, words) for line in [reply, *reply.splitlines()])
+    )
 
-    Füllwörter und Selbstkorrekturen dürfen ein kurzes Diktat auf ein Drittel schrumpfen lassen.
+
+def _size(text):
+    """Textmenge in Buchstaben. Ziffern und Zeichen zählen wie die Zahlwörter, für die sie stehen."""
+    return sum(6 if char in "0123456789%€" else char.isalpha() for char in text)
+
+
+def _new_number(reply, text):
+    """Steht in der Antwort eine Zahl, die nicht aus den Ziffern des Diktats stammt?
+
+    "14 Uhr 30" darf "14:30" werden und "2 500" auch "2.500" oder "2500".
     """
-    before, after = _words(text), _words(reply)
-    content = [word for word in before if word not in FILLERS]
-    digits = len(re.findall(r"\d", reply))  # aus "null eins fünf" darf "015" werden
-    if len(after) + digits < len(content) * (0.3 if len(content) <= 30 else 0.5):
-        return False
-    if len(after) > len(before) * 1.25 + 3:
-        return False
-    if text.rstrip().endswith("?") and "?" not in reply:
-        return False
-    if PREAMBLE.match(reply) and not PREAMBLE.match(text):
-        return False
-    joined = "".join(before)  # hierin findet sich auch, was das Modell zusammengeschrieben hat
-
-    def familiar(words):
-        return sum(word in before or len(word) > 3 and word in joined for word in words) >= len(words) / 2
-
-    return all(familiar(words) for words in [after, *map(_words, reply.splitlines())] if words is after or len(words) > 3)
+    found = re.findall(r"\d+", text)
+    known = {"".join(found[i:i + n]).lstrip("0") for n in range(1, 5) for i in range(len(found))} | {""}
+    return any(re.sub(r"\D", "", number).lstrip("0") not in known
+               and any(part.lstrip("0") not in known for part in re.findall(r"\d+", number))
+               for number in re.findall(r"\d+(?:[.,:]\d+)*", LIST_NUMBER.sub("", reply)))
 
 
-def _words(text):
-    return re.findall(r"[^\W\d_]+", text.casefold())
+def _familiar(line, words):
+    """Stammt mindestens die Hälfte der Wörter aus dem Diktat, wenigstens ungefähr?"""
+    line = re.findall(r"[^\W\d_]+", line)
+    joined = "".join(words)  # hierin steht auch, was das Modell zusammengeschrieben hat: "u s b" als "usb"
+    known = [w for w in line if w in words or len(w) > 2 and w in joined or difflib.get_close_matches(w, words, 1, 0.75)]
+    return len(known) >= len(line) / 2
