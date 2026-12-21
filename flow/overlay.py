@@ -46,7 +46,8 @@ N_BARS, BAR_W, BAR_STEP, BAR_MAX = 28, 2, 4, 18
 FADE_IN, FADE_OUT, MORPH = 0.14, 0.20, 0.18  # s
 HINT_SECONDS = 4     # so lange steht der Esc-Hinweis am Anfang einer Aufnahme
 LAST_SECONDS = 60    # ab hier zählt die Zeit rückwärts
-FRAME_MS, LIVE_MS = 15, 50
+FRAME_MS = 15        # während eines Übergangs
+NEXT_MS = {"busy": 50, "record": 250}  # sonst; bei der Aufnahme geben die Pegel den Takt vor
 SMOOTH = 4           # Formen in vierfacher Größe zeichnen und verkleinern: glatte Kanten
 
 
@@ -578,10 +579,13 @@ class Overlay:
         # Ablauf der Meldung vor dem Zeichnen einplanen: Er gilt auch, wenn das Zeichnen scheitert
         rest = max(1, math.ceil((self._flash_until - now) * 1000)) if self._flash else None
         self._schedule(rest)
-        moving, live = self._draw(self._flash or self._base, now)
+        view = self._flash or self._base
+        moving = self._draw(view, now)
         self._failing = False
-        if moving or live:
-            self._schedule(FRAME_MS if moving else LIVE_MS)
+        if moving:
+            self._schedule(FRAME_MS)
+        elif view and view[0] in NEXT_MS:
+            self._schedule(NEXT_MS[view[0]])
 
     def _draw(self, view, now):
         try:
@@ -603,19 +607,19 @@ class Overlay:
         self.win.hide()
 
     def _frame(self, view, now):
-        """Bringt den Stand von jetzt auf den Schirm. Ergebnis: (Übergang läuft noch, Ansicht lebt)."""
+        """Bringt den Stand von jetzt auf den Schirm. Ergebnis: Ein Übergang läuft noch."""
         dt, self._frame_at = min(now - self._frame_at, 0.03), now
         hidden = self._shown is None
         if view is None:
             if hidden:
-                return False, False
+                return False
             self._alpha -= dt / FADE_OUT if self._animate else 1
             if self._alpha <= 0:
                 self._vanish()
                 self.win = self._layered or self.win  # beim nächsten Mal wieder glatt versuchen
-                return False, False
+                return False
             self._present(self._picture, self._size, 1.0)
-            return True, False
+            return True
 
         if view != self._shown:
             with self.win.real_pixels():
@@ -635,7 +639,7 @@ class Overlay:
         progress = min(1.0, (now - begin) / MORPH)
         self._size = tuple(round(b + (a - b) * (1 - progress) ** 3) for a, b in zip(old, new, strict=True))
         self._present(picture, self._size, opacity)
-        return self._alpha < 1 or progress < 1 or opacity < 1, view[0] != "message"
+        return self._alpha < 1 or progress < 1 or opacity < 1
 
     def _render(self, view, now):
         scale = self._scale
