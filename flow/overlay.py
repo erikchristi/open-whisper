@@ -383,9 +383,9 @@ class Picture:
         if size == self.size and opacity >= 1:
             return self.img
         img = _background(*size, self.scale).copy()
-        # nur das Innere übernehmen, Rand und Rundungen bringt die neue Größe mit
-        inset, line = round(PADDING / 2 * self.scale), 2 * max(1, round(self.scale))
-        w, h = min(size[0], self.size[0]) - 2 * inset, min(size[1], self.size[1]) - 2 * line
+        # nur die Fläche mit Inhalt übernehmen, Rand und Rundungen bringt die neue Größe mit
+        inset, inset_y = round((PADDING - 2) * self.scale), round(6 * self.scale)
+        w, h = min(size[0], self.size[0]) - 2 * inset, min(size[1], self.size[1]) - 2 * inset_y
         x, y = self.pad + inset, self.pad + (self.size[1] - h) // 2
         content = self.img.crop((x, y, x + w, y + h))
         changed = ImageChops.difference(content.convert("RGB"), Image.new("RGB", (w, h), PILL_BG)).convert("L")
