@@ -2,7 +2,7 @@
 
     python scripts/bench_asr.py                       alles, auf CPU und (wenn vorhanden) GPU
     python scripts/bench_asr.py --teil modelle --geraet cuda --anzahl 50
-    python scripts/bench_asr.py --eigene C:\\Aufnahmen  dazu eigene Aufnahmen: satz1.wav + satz1.txt
+    python scripts/bench_asr.py --eigene C:\\Aufnahmen --quellen    nur eigene Aufnahmen: satz1.wav + satz1.txt
     python scripts/bench_asr.py --eigene C:\\Aufnahmen --voxtral
                                                       dazu Mistral: KOSTET GELD, LÄDT DIE AUFNAHMEN HOCH
 
@@ -49,6 +49,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 MIC_RATE, MODEL_RATE = 48000, 16000
+VOXTRAL_PRICE = 0.0035  # $ je Minute, voxtral-mini-transcribe-3, Stand 21.12.2026
 PARAKEET = "nemo-parakeet-tdt-0.6b-v3"
 MODELS = {  # Name: (Quantisierung CPU, Quantisierung GPU, Optionen)
     PARAKEET: ("int8", None, {}),
@@ -292,8 +293,15 @@ def run_voxtral(job):
     texts, seconds, audio_seconds = [], 0.0, 0.0
     for file, _ in job["clips"]:
         audio = resample_new(read_mic(file), MIC_RATE, MODEL_RATE)
-        started = time.perf_counter()
-        texts.append(cloud_asr.transcribe(audio, MODEL_RATE, key))
+        for wait in (5, 20, None):
+            started = time.perf_counter()
+            try:
+                texts.append(cloud_asr.transcribe(audio, MODEL_RATE, key))
+                break
+            except cloud_asr.CloudError:  # etwa "Limit erreicht"
+                if wait is None:
+                    raise
+                time.sleep(wait)
         seconds += time.perf_counter() - started
         audio_seconds += len(audio) / MODEL_RATE
     return {"texts": {"neu": texts}, "seconds_per_minute": 60 * seconds / audio_seconds, "load_seconds": 0,
@@ -348,6 +356,7 @@ def main():
     parser.add_argument("--teil", choices=("umrechnung", "modelle", "alles"), default="alles")
     parser.add_argument("--geraet", choices=("cpu", "cuda", "alle"), default="alle")
     parser.add_argument("--quellen", nargs="*", choices=SOURCES, default=list(SOURCES), help="leer: keine öffentlichen")
+    parser.add_argument("--modelle", nargs="*", choices=MODELS, default=list(MODELS), help="lokale Modelle; leer: keine")
     parser.add_argument("--eigene", type=Path, metavar="ORDNER", help="eigene Aufnahmen: je WAV eine gleichnamige .txt")
     parser.add_argument("--voxtral", action="store_true", help="auch Mistral messen: kostet Geld, lädt Aufnahmen hoch")
     parser.add_argument("--cache", type=Path, default=Path(os.environ["LOCALAPPDATA"]) / "open-whisper-bench")
@@ -377,8 +386,10 @@ def main():
 
     jobs = [{"model": model, "device": device, "clips": every,
              "resamplers": list(RESAMPLERS) if args.teil != "modelle" and model == PARAKEET else ["neu"]}
-            for model in (MODELS if args.teil != "umrechnung" else [PARAKEET]) for device in devices]
+            for model in (args.modelle if args.teil != "umrechnung" else [PARAKEET]) for device in devices]
     if args.voxtral:
+        minutes = sum(len(read_mic(file)) for file, _ in every) / MIC_RATE / 60
+        print(f"Mistral bekommt {len(every)} Aufnahmen, {minutes:.1f} min, etwa {minutes * VOXTRAL_PRICE:.3f} $")
         jobs.append({"model": "voxtral", "device": "cloud", "clips": every, "resamplers": ["neu"]})
     runs = [(job, result) for job in jobs if (result := start_run(args.cache, job))]
 
