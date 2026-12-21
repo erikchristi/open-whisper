@@ -1,7 +1,11 @@
 """System-Tray-Icon (Mikrofon-Symbol) mit Statusanzeige, erneutem Versuch und Beenden."""
 
+import logging
+
 import pystray
 from PIL import Image, ImageDraw
+
+log = logging.getLogger(__name__)
 
 STATE_COLORS = {
     "loading": "#fb8c00",
@@ -42,13 +46,19 @@ class Tray:
         self.icon.run_detached()
 
     def set_state(self, state):
-        self.icon.icon = _make_image(STATE_COLORS.get(state, STATE_COLORS["idle"]))
-        self.icon.title = f"Lokales Diktat – {self._get_status()}"
+        try:  # pystray schreibt das Bild in eine Temp-Datei, das scheitert bei voller Platte
+            self.icon.icon = _make_image(STATE_COLORS.get(state, STATE_COLORS["idle"]))
+            self.icon.title = f"Lokales Diktat – {self._get_status()}"
+        except Exception:
+            log.exception("Tray-Icon konnte nicht aktualisiert werden")
         self.refresh()
 
     def refresh(self):
         """Menü neu aufbauen: Windows fragt Texte und Ausgrautes nicht von selbst neu ab."""
-        self.icon.update_menu()
+        try:
+            self.icon.update_menu()
+        except Exception:
+            log.exception("Tray-Menü konnte nicht aktualisiert werden")
 
     def stop(self):
         self.icon.stop()

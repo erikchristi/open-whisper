@@ -55,6 +55,16 @@ DEFAULTS = {
 RESTART_KEYS = ("hotkey_ptt", "hotkey_toggle", "input_device", "sample_rate", "pre_roll_seconds",
                 "device", "model", "quantization_gpu", "quantization_cpu")
 NULLABLE = ("hotkey_ptt", "hotkey_toggle", "input_device", "quantization_gpu", "quantization_cpu")
+KINDS = {"input_device": (int, str), "quantization_gpu": str}  # wo die Vorgabe None ist
+MINIMUM = {"sample_rate": 8000, "max_seconds": 1, "pre_roll_seconds": 0,
+           "asr_timeout_seconds": 0.1, "polish_timeout_seconds": 0.1}
+
+# Gilt, wenn eine Datei unlesbar oder einer dieser Werte unbrauchbar ist: Wer etwas abgeschaltet
+# hat, bei dem darf ein Tippfehler es nicht wieder einschalten.
+PRIVATE = {"history": False, "polish": False, "asr": "local"}
+
+_last_good = None  # settings.json, wie sie zuletzt lesbar war
+_problem = ""
 
 
 def data_dir():
@@ -63,8 +73,23 @@ def data_dir():
 
 
 def load_config(path=None):
-    """Alle Optionen aus DEFAULTS, überstimmt von config.json und settings.json."""
-    return {**_load_base(path), **_load_options(data_dir() / "settings.json")}
+    """Alle Optionen aus DEFAULTS, überstimmt von config.json und settings.json.
+
+    Ist settings.json unlesbar, gilt ihr letzter lesbarer Stand, sonst PRIVATE.
+    """
+    global _last_good, _problem
+    _problem = ""
+    cfg = _load_base(path)
+    try:
+        own = _last_good = _load_options(data_dir() / "settings.json")
+    except (ValueError, OSError):
+        own = _last_good or PRIVATE
+    return {**cfg, **own}
+
+
+def settings_problem():
+    """Kurze Meldung für den Nutzer, wenn beim letzten load_config() etwas unbrauchbar war."""
+    return _problem
 
 
 def save_settings(changes):
@@ -76,7 +101,7 @@ def save_settings(changes):
     path = data_dir() / "settings.json"
     base = _load_base()
     try:
-        stored = read_or_set_aside(path, dict)
+        stored = read_or_set_aside(path, dict, instead=_last_good or PRIVATE)
         stored.update({k: v for k, v in changes.items() if k in DEFAULTS and (k in stored or v != base[k])})
         write_json(path, stored)
         return True
@@ -86,35 +111,44 @@ def save_settings(changes):
 
 
 def _load_base(path=None):
-    return {**copy.deepcopy(DEFAULTS), **_load_options(Path(path) if path else CONFIG_PATH)}
+    try:
+        found = _load_options(Path(path) if path else CONFIG_PATH)
+    except (ValueError, OSError):
+        found = PRIVATE
+    return {**copy.deepcopy(DEFAULTS), **found}
 
 
 def _load_options(path):
-    """Die brauchbaren Optionen einer Datei; nichts, wenn sie fehlt oder kaputt ist."""
+    """Die brauchbaren Optionen einer Datei; keine, wenn sie fehlt."""
+    global _problem
     try:
         found = _read_json(path, dict)
     except FileNotFoundError:
         return {}
     except (ValueError, OSError) as exc:
-        log.error("%s konnte nicht gelesen werden (%s) – nutze Voreinstellungen.", path.name, exc)
-        return {}
+        log.error("%s konnte nicht gelesen werden (%s)", path.name, exc)
+        _problem = f"{path.name} ist nicht lesbar"
+        raise
     unknown = set(found) - set(DEFAULTS)
     if unknown:
         log.warning("Unbekannte Optionen in %s: %s", path.name, ", ".join(sorted(unknown)))
     unusable = {k for k in set(found) - unknown if not _fits(k, found[k])}
     if unusable:
-        log.warning("Unbrauchbare Werte in %s: %s", path.name, ", ".join(sorted(unusable)))
-    return {k: v for k, v in found.items() if k not in unknown | unusable}
+        _problem = f"unbrauchbar in {path.name}: {', '.join(sorted(unusable))}"
+        log.warning("Werte %s", _problem)
+    usable = {k: v for k, v in found.items() if k not in unknown | unusable}
+    return usable | {k: v for k, v in PRIVATE.items() if k in unusable}
 
 
 def _fits(key, value):
-    """Hat der Wert den richtigen Typ? Sonst käme der Fehler erst mitten im Diktat."""
-    default = DEFAULTS[key]
-    if value is None or default is None:
+    """Hat der Wert Typ und Größe, mit denen die App arbeiten kann? Sonst käme der Fehler erst
+    mitten im Diktat."""
+    if value is None:
         return key in NULLABLE
-    if isinstance(default, (int, float)) and not isinstance(default, bool):
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
-    return isinstance(value, type(default))
+    if key in MINIMUM:
+        return type(value) in (int, float) and MINIMUM[key] <= value < 1e9
+    kind = KINDS.get(key, type(DEFAULTS[key]))
+    return isinstance(value, kind) and (kind is bool or not isinstance(value, bool))
 
 
 # ---- JSON-Dateien im Datenordner (auch vom Verlauf genutzt) ----
@@ -126,9 +160,9 @@ def _read_json(path, kind):
     return data
 
 
-def read_or_set_aside(path, kind):
-    """Liest eine Datei, die gleich überschrieben wird. Eine kaputte wird vorher umbenannt,
-    damit ihr Inhalt nicht verloren geht."""
+def read_or_set_aside(path, kind, instead=()):
+    """Liest eine Datei, die gleich überschrieben wird. Eine kaputte wird vorher umbenannt, damit
+    ihr Inhalt nicht verloren geht; geliefert wird dann `instead`."""
     try:
         return _read_json(path, kind)
     except FileNotFoundError:
@@ -137,7 +171,7 @@ def read_or_set_aside(path, kind):
         backup = path.with_name(f"{path.stem}.kaputt-{time.strftime('%Y%m%d-%H%M%S')}{path.suffix}")
         os.replace(path, backup)
         log.error("%s ist kaputt (%s), aufgehoben als %s", path.name, exc, backup.name)
-        return kind()
+        return kind(instead)
 
 
 def write_json(path, data):

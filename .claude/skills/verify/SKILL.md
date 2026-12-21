@@ -146,7 +146,8 @@ Einzelbilder als `overlay_*.png`). Erwartet: `exit=0`, `nach hide() ausgeblendet
 | `setup.bat`, `requirements.txt` | Schritt 1 bis 3 komplett neu | |
 
 Config, kaputte Datei. Die App liest `config.json`, darüber `%APPDATA%\open-whisper\settings.json`, und
-schreibt nur die zweite. Erwartet: erst zwei Meldungen `... konnte nicht gelesen werden`, dann `True`; danach
+schreibt nur die zweite. Unlesbares schaltet Verlauf und Glättung aus, nie ein. Erwartet: erst zwei Meldungen
+`... konnte nicht gelesen werden`, dann `True`; danach
 `... ist kaputt`, `True`, und neben der neuen `settings.json` liegt die kaputte als `settings.kaputt-*.json`.
 
 ```bash
@@ -155,7 +156,7 @@ cd /c/Temp/ow-verify && mkdir -p out && export PYTHONIOENCODING=utf-8 APPDATA=C:
 import pathlib, flow.config as c
 p = pathlib.Path('out/kaputt.json'); p.write_text('{kaputt')
 c.data_dir().mkdir(parents=True, exist_ok=True); (c.data_dir() / 'settings.json').write_text('{kaputt')
-print(c.load_config(p) == c.DEFAULTS)
+print(c.load_config(p) == {**c.DEFAULTS, **c.PRIVATE})
 print(c.save_settings({'max_seconds': 60}), *(f.name for f in c.data_dir().iterdir()))"
 rm -r out/profil/open-whisper
 ```

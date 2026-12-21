@@ -80,8 +80,9 @@ Ein kleines Overlay unten in der Bildschirmmitte zeigt den Status
 die Balken beim Sprechen ausschlagen, kommt dein Mikrofon nachweislich in der App an. Im
 System-Tray sitzt ein Mikrofon-Icon mit Statusanzeige und dem Menüpunkt "Beenden".
 
-**Wenn etwas schiefgeht:** Jede Aufnahme wird vor der Erkennung gesichert und erst gelöscht, wenn der
-Text angekommen ist. Scheitert die Erkennung oder das Einfügen, holt "Letztes Diktat erneut versuchen"
+**Wenn etwas schiefgeht:** Jede Aufnahme wird vor der Erkennung gesichert und normalerweise erst
+gelöscht, wenn der Text angekommen ist. Aufgehoben werden höchstens die 30 jüngsten Aufnahmen ohne Text aus
+den letzten 100 Diktaten, ältere löscht die App. Scheitert die Erkennung oder das Einfügen, holt "Letztes Diktat erneut versuchen"
 im Tray-Menü den Text zurück, auch nach einem Neustart. Er liegt dann in der Zwischenablage.
 
 **Hinweis zum Mikrofon:** Der Mikrofon-Stream bleibt dauerhaft offen, solange die App läuft
@@ -100,6 +101,9 @@ Voreinstellungen stehen in `config.json` im Projektordner. Deine eigenen Werte g
 Die App liest beide Dateien vor jedem Diktat neu. Nur Tasten, Mikrofon, Vorlauf und Modell
 (`hotkey_*`, `input_device`, `pre_roll_seconds`, `device`, `model`, `quantization_*`) brauchen einen Neustart.
 
+Ist eine der Dateien unlesbar, meldet die Pille das nach dem Diktat. Bis dahin gilt der letzte lesbare
+Stand von `settings.json`; ohne den bleibt der Verlauf aus.
+
 | Option | Voreinstellung | Bedeutung |
 |---|---|---|
 | `hotkey_ptt` | `"f8"` | Push-to-talk-Taste (halten); leerer Wert `""` deaktiviert sie |
@@ -111,7 +115,7 @@ Die App liest beide Dateien vor jedem Diktat neu. Nur Tasten, Mikrofon, Vorlauf 
 | `paste_method` | `"clipboard"` | `clipboard` (Strg+V, Zwischenablage wird danach wiederhergestellt) oder `type` (zeichenweise tippen) |
 | `max_seconds` | `1200` | Maximale Aufnahmedauer in Sekunden, danach wird automatisch transkribiert |
 | `pre_roll_seconds` | `0.4` | Vorlauf aus dem Ringpuffer, der jeder Aufnahme vorangestellt wird |
-| `history` | `true` | Verlauf der letzten 100 Diktate in `%APPDATA%\open-whisper\history.json`. Bei `false` stehen Texte in keiner Datei, und nicht erkannte Aufnahmen werden beim Beenden gelöscht |
+| `history` | `true` | Verlauf der letzten 100 Diktate in `%APPDATA%\open-whisper\history.json`. Bei `false` kommen keine neuen Texte dazu, und nicht erkannte Aufnahmen werden beim Beenden gelöscht. Ältere Einträge bleiben, bis du `history.json` bei beendeter App löschst |
 
 ## Tests ohne Mikrofon
 
