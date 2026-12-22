@@ -22,7 +22,7 @@ SECRET = "Wortlaut des Anbieters 4711"  # darf nirgends zu sehen sein
 
 
 class OpenRouter(conftest.Provider):
-    """answer(Anfrage) -> (Status, Antwort) ersetzt die übliche Antwort auf Chat-Anfragen, None = wie üblich."""
+    """answer(Anfrage) -> (Status, Antwort[, Kopfzeilen]) ersetzt die Antwort auf Chat-Anfragen, None = wie üblich."""
 
     def __init__(self):
         self.answer = lambda body: None
@@ -32,13 +32,15 @@ class OpenRouter(conftest.Provider):
     def _answer(self, handler):
         request = conftest.Request(handler)
         self.requests.append(request)
-        status, reply = 200, {"data": self.models}
+        status, reply, headers = 200, {"data": self.models}, {}
         if request.path == "/v1/chat/completions":
-            status, reply = (401, {"error": {"code": 401, "message": SECRET}}) if request.key != KEY else \
+            status, reply, *more = (401, {"error": {"code": 401, "message": SECRET}}) if request.key != KEY else \
                 self.answer(request.json()) or (200, completion(self.polish(request.text)))
+            headers = dict(*more)
         data = json.dumps(reply).encode()
         handler.send_response(status)
-        handler.send_header("Content-Length", str(len(data)))
+        for name, value in {"Content-Length": len(data), **headers}.items():
+            handler.send_header(name, str(value))
         handler.end_headers()
         handler.wfile.write(data)
 
