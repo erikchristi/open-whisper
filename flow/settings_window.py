@@ -46,6 +46,7 @@ FOOTER_WIDTH = WIDTH - NAV_WIDTH - 2 * MARGIN
 ICON = Path(__file__).resolve().parent.parent / "open-whisper.ico"
 
 STANDARD_MIC = "Standard (von Windows)"
+SPOKEN = "Treffen wir uns um zwei, äh nein, um drei?"  # Beispiel: Ergebnis der Erkennung, Anfang der Glättung
 CAPTURE_MS = 8000  # so lange wartet "Taste drücken"
 SHIFT, CONTROL, ALT = 0x1, 0x4, 0x20000  # event.state
 MODIFIER_KEYS = ("Shift", "Control", "Alt", "Win", "Caps_Lock", "Num_Lock", "ISO_Level3")
@@ -914,6 +915,9 @@ class SettingsWindow:
         self._fit_status([self.save_button])
 
     def _build_recognition(self, page):
+        self._note(page, "Macht aus deiner Stimme Text, möglichst so, wie du es gesagt hast. „Äh“ und Versprecher bleiben "
+                         "meist stehen, die räumt erst die Glättung auf.").pack(anchor="w", pady=(0, 8))
+        self._example(page, "Du sagst:", "treffen wir uns um zwei äh nein um drei", SPOKEN)
         for value, label, text in (
                 ("local", "Auf diesem Rechner", "Die Tonaufnahme bleibt hier. Kostenlos, geht auch ohne Internet."),
                 ("mistral", "Mistral (Cloud)", "Deine Tonaufnahme geht über das Internet an Mistral. Das kostet laut "
@@ -929,9 +933,10 @@ class SettingsWindow:
 
     def _build_polish(self, page):
         self._switch(page, "Text glätten", self._polish).pack(anchor="w")
-        self._note(page, "Setzt Satzzeichen und streicht „äh“ und Versprecher. Dafür geht der erkannte Text an den "
-                         "Anbieter, die Tonaufnahme nicht. Ohne Key wird der Text ungeglättet eingefügt.").pack(
-            anchor="w", pady=(4, 14))
+        self._note(page, "Räumt den erkannten Text auf: setzt Satzzeichen und streicht „äh“ und Versprecher. Dafür geht der "
+                         "Text an den Anbieter, die Tonaufnahme nicht. Ohne Key wird er ungeglättet eingefügt.").pack(
+            anchor="w", pady=(4, 8))
+        self._example(page, "Erkannt:", SPOKEN, "Treffen wir uns um drei?")
         self._label(page, "Anbieter")
         self.provider_box = SelectBox(page, self._provider_label, self._labels.values(), width=280,
                                       command=self._provider_picked)
@@ -1086,6 +1091,13 @@ class SettingsWindow:
     def _note(self, master, text, width=640):
         return ctk.CTkLabel(master, text=text, font=self._small, text_color=MUTED, anchor="w", justify="left",
                             wraplength=width, height=20)
+
+    def _example(self, master, label, before, after):
+        """Eine Zeile Beispiel: was hineingeht und was herauskommt."""
+        box = ctk.CTkFrame(master, fg_color=SURFACE, corner_radius=8)
+        box.pack(anchor="w", pady=(0, 14))
+        for text, color, gap in ((label, MUTED, (12, 6)), (before, TEXT, 0), ("→", OK, 8), (after, TEXT, (0, 12))):
+            ctk.CTkLabel(box, text=text, font=self._small, text_color=color, height=20).pack(side="left", padx=gap, pady=6)
 
     def _button(self, master, text, command, primary=False, width=0):
         colors = {"fg_color": HOVER, "hover_color": EDGE, "text_color": TEXT, "text_color_disabled": "#777a85"}

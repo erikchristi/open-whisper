@@ -137,14 +137,17 @@ sind 0,2 bis 240.
 
 ### Erkennung: auf deinem Rechner oder bei Mistral
 
-**Was es tut:** Macht aus deiner Stimme Text. Voreingestellt ist „Auf diesem Rechner“: Dort arbeitet
+**Was es tut:** Macht aus deiner Stimme Text, möglichst so, wie du es gesagt hast. „Äh“ und Versprecher bleiben meist
+stehen, die räumt erst die [Glättung](#text-glätten) auf. Voreingestellt ist „Auf diesem Rechner“: Dort arbeitet
 [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) von NVIDIA. Es versteht 25 europäische Sprachen,
 darunter Deutsch und Englisch, und merkt selbst, welche du sprichst. Alternativ schickt die App deine Aufnahme an Mistral.
 
 **So benutzt du es:** Für die Erkennung auf deinem Rechner musst du nichts tun. Für Mistral wählst du unter „Erkennung“ den
 Punkt „Mistral (Cloud)“, trägst deinen Mistral-Key ein und speicherst.
 
-**Beispiel:** Du hast Mistral gewählt und bist ohne Netz unterwegs. Dann erkennt dein Rechner dieselbe Aufnahme, und die
+**Beispiel:** Du sagst „treffen wir uns um zwei äh nein um drei“. Daraus wird „Treffen wir uns um zwei, äh nein, um drei?“.
+
+**Wenn Mistral ausfällt:** Du hast Mistral gewählt und bist ohne Netz unterwegs. Dann erkennt dein Rechner dieselbe Aufnahme, und die
 Anzeige sagt „lokal erkannt“ mit dem Grund. Genauso ist es ohne Key oder ohne Guthaben.
 
 ### Text glätten
@@ -153,7 +156,7 @@ Anzeige sagt „lokal erkannt“ mit dem Grund. Genauso ist es ohne Key oder ohn
 und Versprecher. Aufzählungen wie „erstens, zweitens“ werden eine Liste, „neue Zeile“ und „neuer Absatz“ werden Umbrüche.
 Deine Wortwahl soll bleiben. Weicht die Antwort zu stark vom Gesagten ab, nimmt die App den Text ohne Glättung.
 
-**Beispiel:** Aus „ähm können wir uns am Montag nein am Dienstag treffen“ wird „Können wir uns am Dienstag treffen?“.
+**Beispiel:** Aus „Treffen wir uns um zwei, äh nein, um drei?“ wird „Treffen wir uns um drei?“.
 
 ![Bereich Glättung mit aufgeklappter Modell-Liste: oben das empfohlene Modell mit Häkchen, darunter weitere Modelle, unten Liste neu laden](docs/bilder/auswahlliste.png)
 
