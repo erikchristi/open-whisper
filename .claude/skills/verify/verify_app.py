@@ -4,6 +4,7 @@
     verify_app.py diktat  AUSGABE [--modell NAME]
                                              F8/F9 -> Aufnahme -> Modell -> Einfügen
     verify_app.py start   AUSGABE            app.py unverändert als Prozess starten
+    verify_app.py einstellungen AUSGABE      Einstellungsfenster öffnen und bedienen, Bilder je Bereich
 
 Alles läuft auf einem eigenen, unsichtbaren Windows-Desktop: Fenster, Tastatur-Hook und
 Tray-Icon der App sind dort vom sichtbaren Desktop getrennt. Die Zwischenablage ist es
@@ -12,6 +13,7 @@ nicht (sie gilt für die ganze Sitzung), deshalb ersetzt "diktat" sie durch eine
 
 import argparse
 import ctypes
+import http.server
 import json
 import logging
 import os
@@ -444,6 +446,292 @@ def run_diktat(out, model):
     return 1 if failures else 0
 
 
+# ---- Unterbefehl einstellungen ----
+
+
+class FakeProvider(http.server.ThreadingHTTPServer):
+    """Anbieter auf diesem Rechner. Kennt nur einen Key und merkt sich, was er zu sehen bekam."""
+
+    KEY = "test-key-richtig"
+
+    def __init__(self):
+        self.seen = []
+        super().__init__(("127.0.0.1", 0), FakeProviderAnswers)
+        self.url = f"http://127.0.0.1:{self.server_port}/v1"
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+
+
+class FakeProviderAnswers(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        key = self.headers.get("Authorization", "").removeprefix("Bearer ")
+        self.server.seen.append(key)
+        if key != self.server.KEY:
+            status, reply = 401, {"error": {"message": f"Incorrect API key provided: {key}"}}
+        elif self.path.endswith("/models"):
+            status, reply = 200, {"data": [{"id": f"testmodell-{n}"} for n in ("gross", "klein", "mittel")]}
+        else:
+            text = json.loads(body)["messages"][-1]["content"]
+            status, reply = 200, {"choices": [{"finish_reason": "stop", "message": {"content": text}}]}
+        data = json.dumps(reply).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    do_POST = do_GET
+
+    def log_message(self, *_args):
+        pass
+
+
+def run_einstellungen(out):
+    import customtkinter as ctk
+    import keyboard
+    import keyring
+    import numpy as np
+    import pyperclip
+    from keyring.backend import KeyringBackend
+    from PIL import ImageGrab
+
+    import app as app_module
+    from flow import config, injector, overlay
+    from flow import recorder as recorder_module
+
+    logging.basicConfig(filename=out / "einstellungen.log", filemode="w", encoding="utf-8", level=logging.INFO)
+
+    class MemoryKeyring(KeyringBackend):
+        priority = 1
+        keys = {}
+
+        def get_password(self, service, user):
+            return self.keys.get((service, user))
+
+        def set_password(self, service, user, password):
+            self.keys[service, user] = password
+
+        def delete_password(self, service, user):
+            del self.keys[service, user]
+
+    keyring.set_keyring(MemoryKeyring())
+
+    # Attrappen nur an den Rändern zu Windows: Mikrofon, Zwischenablage, Tastendruck in fremde Fenster, Modell
+    clip = {"text": "ALTER INHALT"}
+    pyperclip.copy = injector.pyperclip.copy = lambda text: clip.update(text=text)
+    pyperclip.paste = injector.pyperclip.paste = lambda: clip["text"]
+    names = ("Mikrofon (USB Audio)", "Headset (Bluetooth)")
+    recorder_module.sd.query_hostapis = lambda *_args: [{"name": "Windows WASAPI"}]
+    recorder_module.sd.query_devices = lambda *_args: [
+        {"index": i, "name": name, "hostapi": 0, "max_input_channels": 1} for i, name in enumerate(names)]
+    recorder_module.Recorder.open = recorder_module.Recorder._ensure_stream = lambda rec: None
+
+    server = FakeProvider()
+    settings_file = config.data_dir() / "settings.json"
+    config.write_json(settings_file, {
+        "shortcuts_prompted": True, "input_device": None, "hotkey_ptt": "f8", "hotkey_toggle": "f9",
+        "dictionary": [{"write": "Logikfusion", "heard": ["logik fusion"]},
+                       {"write": "Dr. Müller", "heard": ["doktor müller"]}],
+        "snippets": [{"trigger": "meine signatur", "text": "Viele Grüße\nMax Mustermann\nTel. 030 1234567"}]})
+
+    app = app_module.App()
+    app.tray.start = lambda: None  # Tray braucht die Taskleiste, die gibt es hier nicht
+    app.transcriber.load_async = lambda: None  # das echte Modell prüft "diktat"
+    app.transcriber.ready.set()
+    app.transcriber.transcribe = lambda _audio: "Diktat ins Fenster"
+    app.root.mainloop = lambda: None  # stattdessen run() unten
+    pill = []
+    flash = app.overlay.flash
+    app.overlay.flash = lambda text, *rest: (pill.append(text), flash(text, *rest))
+    # Strg+V kommt hier nicht über Windows (das träfe den sichtbaren Desktop), sondern direkt an das Feld mit Fokus
+    app.root.tk.createcommand("::tk::GetSelection", lambda *_args: clip["text"])
+    keyboard.send = lambda _keys: app.ui(lambda: app.root.focus_get().event_generate("<<Paste>>"))
+
+    failures = []
+
+    def check(label, ok, detail=""):
+        print(f"[{'OK' if ok else 'FEHLER'}] {label}{f': {detail}' if detail else ''}", flush=True)
+        if not ok:
+            failures.append(label)
+
+    def run(until=lambda: False, seconds=10.0):
+        end = time.monotonic() + seconds
+        while not until() and time.monotonic() < end:
+            app.root.update()
+            time.sleep(0.005)
+        return until()
+
+    def tray_click(part):
+        """Wie pystray: aus einem anderen Thread."""
+        item = next(i for i in app.tray.icon.menu.items if part in str(i.text))
+        threading.Thread(target=item, args=(app.tray.icon,)).start()
+
+    def key(name, kind):
+        """Durch den echten Hook der App; nur was er durchlässt, kommt beim Fenster an."""
+        code = keyboard.key_to_scan_codes(name)[0]
+        passes = keyboard._listener.direct_callback(keyboard.KeyboardEvent(kind, code, name=name))
+        if passes:
+            tk_name = {"esc": "Escape"}.get(name, name.upper())
+            (app.root.focus_get() or window.win).event_generate(f"<Key{'Press' if kind == 'down' else 'Release'}-{tk_name}>")
+        return passes
+
+    def tap(name):
+        passes = key(name, "down")
+        run(seconds=0.1)
+        key(name, "up")
+        run(seconds=0.1)
+        return passes
+
+    def click(text):
+        """Drückt den sichtbaren Knopf mit dieser Beschriftung."""
+        run(seconds=0.1)
+        found, todo = [], [window.win]
+        while todo:
+            widget = todo.pop()
+            todo += widget.winfo_children()
+            if isinstance(widget, ctk.CTkButton) and widget.cget("text") == text and widget.winfo_viewable():
+                found.append(widget)
+        if len(found) != 1:
+            raise RuntimeError(f"{len(found)} Knöpfe mit der Beschriftung {text!r}")
+        found[0].invoke()
+
+    def shot(name):
+        run(seconds=0.35)
+        hwnd = int(window.win.wm_frame(), 16)
+        img = ImageGrab.grab(window=hwnd).convert("RGB")
+        if overlay.PILL_BG not in {color for _count, color in img.getcolors(1 << 24)}:
+            raise RuntimeError(f"{name}: kein Fenster im Bild")
+        img.save(out / f"einstellungen_{name}.png")
+
+    def status():
+        return window.status.cget("text")
+
+    app.run()
+    started = time.monotonic()
+    tray_click("Einstellungen")
+    opened = run(lambda: app.settings and app.settings.visible)
+    check("öffnet sich über das Tray", opened, f"nach {time.monotonic() - started:.1f} s")
+    window = app.settings
+    handle = window.win.winfo_id()
+    tray_click("Einstellungen")
+    run(seconds=0.5)
+    windows = [w for w in app.root.winfo_children() if isinstance(w, ctk.CTkToplevel)]
+    check("zweites Öffnen holt dasselbe Fenster", len(windows) == 1 and window.win.winfo_id() == handle and window.visible)
+
+    # Diktate für den Verlauf, eins davon gescheitert
+    second = np.full(16000, 0.1, dtype=np.float32)
+    for text in ("Das Angebot geht morgen früh an den Kunden.", "Termin am Donnerstag um 14 Uhr bestätigt."):
+        entry = app.history.add(second, 16000, keep=True)
+        app.history.recognized(entry, text, text, keep=True)
+        app.history.done(entry)
+    app.history.add(second, 16000, keep=True)
+    window.show_history()
+    for page in window._pages:
+        window.show_page(page)
+        shot(page)
+    window.show_page("erkennung")
+    window._asr.set("mistral")
+    shot("erkennung_mistral")
+    window._asr.set("local")
+
+    # Fehlerfall: Der Anbieter lehnt den Key ab
+    window.show_page("glaettung")
+    window._provider_label.set("Eigener Server")
+    window._show_provider()
+    window._connections["custom"].url.set(server.url)
+    window._connections["custom"].model.set("testmodell-klein")
+    window._polish_key.entry.insert(0, "test-key-falsch")
+    click("Verbindung testen")
+    run(lambda: "abgelehnt" in window.connection_note.cget("text"))
+    check("falscher Key wird abgelehnt", window.connection_note.cget("text") == "API-Key abgelehnt",
+          window.connection_note.cget("text"))
+    check("und nicht gespeichert", not MemoryKeyring.keys and server.seen == ["test-key-falsch"])
+    shot("glaettung_key_abgelehnt")
+
+    window._polish_key.entry.set(server.KEY)
+    click("Modelle laden")
+    run(lambda: "geladen" in window.connection_note.cget("text"))
+    check("Modelle laden", window.model_box.cget("values") == [f"testmodell-{n}" for n in ("gross", "klein", "mittel")],
+          window.connection_note.cget("text"))
+    click("Verbindung testen")
+    run(lambda: "steht" in window.connection_note.cget("text"))
+    note = window.connection_note.cget("text")
+    check("Verbindung testen", "Verbindung steht" in note, note)
+
+    window.show_page("aufnahme")
+    window.capture_buttons["hotkey_ptt"].invoke()
+    shot("aufnahme_taste_druecken")
+    check("beim Wählen startet F7 keine Aufnahme", tap("f7") and app.state == "idle" and window._ptt.get() == "F7")
+    click("Speichern")
+    run(lambda: "Gespeichert" in status() and not window.saving)
+    saved = json.loads(settings_file.read_text(encoding="utf-8"))
+    check("Speichern", saved["hotkey_ptt"] == "f7" and saved["provider"] == "custom", status())
+    check("Key liegt nur im keyring", MemoryKeyring.keys == {("open-whisper", "custom"): server.KEY}
+          and not [p for p in config.data_dir().rglob("*") if p.is_file() and server.KEY.encode() in p.read_bytes()])
+    window.show_page("glaettung")
+    shot("glaettung_key_gespeichert")
+
+    # Diktieren in ein Feld des Fensters, mit der neuen Taste
+    window.show_page("woerterbuch")
+    click("Neu")
+    run(seconds=0.2)
+    key("f7", "down")
+    run(lambda: app.state == "recording", 3)
+    for _ in range(20):
+        app.recorder._callback(np.full((1600, 1), 0.1, dtype=np.float32), 1600, None, None)
+    key("f7", "up")
+    run(lambda: "Diktat ins Fenster" in window.dictionary.main.get())
+    run(lambda: app.state == "idle")
+    check("Diktat landet im Feld des Fensters", window.dictionary.main.get() == "Diktat ins Fenster", pill[-1])
+    check("alte Taste F8 ist frei", tap("f8") and app.state == "idle")
+
+    # Esc: erst der Aufnahme, dann dem Fenster
+    key("f9", "down")
+    key("f9", "up")
+    run(lambda: app.state == "recording", 3)
+    reached = tap("esc")
+    run(lambda: app.state == "idle", 3)
+    check("Esc bricht die Aufnahme ab, das Fenster bleibt offen", not reached and window.visible and not window._question)
+    tap("esc")
+    check("Esc im Leerlauf fragt nach ungespeicherten Änderungen", window.visible and bool(window._question), status())
+    shot("rueckfrage")
+    click("Verwerfen")
+    check("Verwerfen schließt, ohne zu speichern",
+          not window.visible and "Diktat ins Fenster" not in settings_file.read_text(encoding="utf-8"))
+
+    # Fehlerfall: kaputte Datei
+    good = settings_file.read_bytes()
+    config._last_good = None
+    settings_file.write_text("{kaputt", encoding="utf-8")
+    tray_click("Einstellungen")
+    run(lambda: window.visible)
+    check("unlesbare settings.json wird gemeldet", "nicht lesbar" in status(), status())
+    shot("datei_unlesbar")
+    window.close()
+    settings_file.write_bytes(good)
+
+    # Anderer Bildschirm mit 150 %: Alles wächst genau einmal mit
+    window.open()
+    run(seconds=0.5)
+    scale = window.win._get_window_scaling()
+    before = window.win.winfo_width(), window.save_button.winfo_height()
+    ctk.ScalingTracker.get_window_dpi_scaling = classmethod(lambda _cls, _window: scale * 1.5)
+    run(lambda: window.win._get_window_scaling() == scale * 1.5)
+    run(seconds=1.5)
+    after = window.win.winfo_width(), window.save_button.winfo_height()
+    grown = [b / a for a, b in zip(before, after, strict=True)]
+    check("Skalierung mal 1,5", all(abs(factor - 1.5) < 0.05 for factor in grown), f"{before} -> {after}")
+    for page in window._pages:
+        window.show_page(page)
+        shot(f"150_{page}")
+    window.close()
+    app.quit()
+    log_file = (out / "einstellungen.log").read_text(encoding="utf-8")
+    check("kein Key und kein Fehler im Log", "test-key" not in log_file and "Traceback" not in log_file)
+    print(f"Bilder: {out}")
+    print(f"FEHLER: {', '.join(failures)}" if failures else "OK: alle Fälle wie erwartet")
+    return 1 if failures else 0
+
+
 # ---- Unterbefehl start ----
 
 
@@ -504,7 +792,7 @@ def _can_bind(port):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("befehl", choices=("overlay", "diktat", "start"))
+    p.add_argument("befehl", choices=("overlay", "diktat", "start", "einstellungen"))
     p.add_argument("ausgabe", type=Path)
     p.add_argument("--modell")
     args = p.parse_args()
@@ -513,7 +801,9 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
 
     if current_desktop() == DESKTOP:
-        code = run_overlay(out) if args.befehl == "overlay" else run_diktat(out, args.modell)
+        runs = {"overlay": run_overlay, "einstellungen": run_einstellungen,
+                "diktat": lambda out: run_diktat(out, args.modell)}
+        code = runs[args.befehl](out)
         from flow import hard_exit
         hard_exit(code)
 
