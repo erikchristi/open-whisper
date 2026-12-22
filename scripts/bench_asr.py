@@ -52,8 +52,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 MIC_RATE, MODEL_RATE = 48000, 16000
 VOXTRAL_PRICE = 0.0035  # $ je Minute, voxtral-mini-transcribe-3, Stand 21.12.2026
 PARAKEET = "nemo-parakeet-tdt-0.6b-v3"
+EXACT = PARAKEET + " (volle Genauigkeit)"
 MODELS = {  # Name: (Quantisierung CPU, Quantisierung GPU, Optionen)
     PARAKEET: ("int8", None, {}),
+    EXACT: (None, None, {}),  # wie quantization_cpu = null; auf der GPU rechnet Parakeet immer so
     # nur in voller Genauigkeit: int8 liefert Unsinn, und fp16 kann onnx-asr 0.13 nicht laden
     "nemo-canary-1b-v2": (None, None, {"language": "de", "target_language": "de", "pnc": True}),
     "onnx-community/whisper-large-v3-turbo": ("int8", "fp16", {"language": "de"}),
@@ -265,7 +267,7 @@ def run_local(job):
         onnxruntime.preload_dlls()
     # Lade- und Messprozesse sollen sich nicht mischen: erst laden (samt Download), dann messen
     started = time.perf_counter()
-    model = onnx_asr.load_model(job["model"], quantization=gpu_type if cuda else cpu_type,
+    model = onnx_asr.load_model(job["model"].split(" ")[0], quantization=gpu_type if cuda else cpu_type,
                                 providers=["CUDAExecutionProvider" if cuda else "CPUExecutionProvider"])
     load_seconds = time.perf_counter() - started
     if cuda and not any("CUDAExecutionProvider" in s.get_providers() for s in _sessions(model)):
@@ -390,7 +392,8 @@ def main():
 
     jobs = [{"model": model, "device": device, "clips": every,
              "resamplers": list(RESAMPLERS) if args.teil != "modelle" and model == PARAKEET else ["neu"]}
-            for model in (args.modelle if args.teil != "umrechnung" else [PARAKEET]) for device in devices]
+            for model in (args.modelle if args.teil != "umrechnung" else [PARAKEET]) for device in devices
+            if (model, device) != (EXACT, "cuda")]
     if args.voxtral:
         minutes = sum(len(read_mic(file)) for file, _ in every) / MIC_RATE / 60
         print(f"Mistral bekommt {len(every)} Aufnahmen, {minutes:.1f} min, etwa {minutes * VOXTRAL_PRICE:.3f} $")
