@@ -1,8 +1,14 @@
-"""Schritt 1 der Verarbeitung: aus Ton wird Rohtext. Gehört Thread B.
+"""Schritt 1 der Verarbeitung: aus Ton wird Rohtext, lokal oder durch Mistral.
 
-Heute wird immer lokal erkannt; asr, asr_model, asr_timeout_seconds und dictionary haben noch
-keine Wirkung.
+Bei asr="local" verlässt keine Aufnahme den Rechner. Bei asr="mistral" bleibt das lokale Modell
+geladen und springt für dieselbe Aufnahme ein, wenn Mistral ausfällt.
 """
+
+import logging
+
+from flow import cloud_asr, secrets
+
+log = logging.getLogger(__name__)
 
 
 def recognize(audio, cfg, transcriber):
@@ -15,4 +21,31 @@ def recognize(audio, cfg, transcriber):
 
     Läuft in einem Hintergrund-Thread und darf dauern.
     """
-    return transcriber.transcribe(audio), ""
+    if cfg["asr"] != "mistral":
+        return transcriber.transcribe(audio), ""
+    try:
+        text = _ask_mistral(audio, cfg)
+        if text:
+            return text, ""
+        reason = "nichts erkannt"  # bei Stille richtig, sonst weiß es das lokale Modell vielleicht besser
+    except cloud_asr.CloudError as exc:
+        reason = str(exc)
+    log.warning("Mistral: %s. Erkenne lokal.", reason)
+    return transcriber.transcribe(audio), f"lokal erkannt (Mistral: {reason})"
+
+
+def _ask_mistral(audio, cfg):
+    key = secrets.get_key("mistral")
+    if not key:
+        raise cloud_asr.CloudError("kein Key")
+    url = cfg["provider_urls"].get("mistral")
+    if url is None or url == "":
+        url = cloud_asr.URL
+    words = [entry.get("write") for entry in cfg["dictionary"] if isinstance(entry, dict)]
+    return cloud_asr.transcribe(
+        audio, cfg["sample_rate"], key,
+        model=cfg["asr_model"],
+        terms=[" ".join(word.split()) for word in words if isinstance(word, str) and word.strip()],
+        url=url,
+        timeout=cfg["asr_timeout_seconds"],
+    )

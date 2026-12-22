@@ -21,8 +21,7 @@ def test_basic_dictation(rig, key):
 
 @pytest.mark.parametrize("hertz, survives", [
     pytest.param(1000, True, id="1 kHz bleibt"),
-    pytest.param(10000, False, id="10 kHz verschwindet", marks=pytest.mark.xfail(
-        strict=True, raises=AssertionError, reason="Thread B: Umrechnung ohne Tiefpass, 10 kHz landet bei 6 kHz")),
+    pytest.param(10000, False, id="10 kHz verschwindet"),
 ])
 def test_resampling_48k_to_16k(rig, hertz, survives):
     """Ein 48-kHz-Mikrofon: Sprache bleibt gleich laut, zu hohe Töne werden kein Störton."""
@@ -43,8 +42,6 @@ def test_resampling_48k_to_16k(rig, hertz, survives):
         assert loudness < 0.1, f"Ton kommt mit {loudness:.0%} Lautstärke als Störton an"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="Thread B: Teilung an Sprechpausen")
 def test_twenty_minutes_arrive_complete(rig):
     """19:50 Minuten mit Standard-Einstellungen: jedes Wort kommt an, in der richtigen Folge."""
     rng = random.Random(1)
@@ -76,7 +73,6 @@ def test_limit_transcribes_instead_of_discarding(rig):
     assert rig.pasted == ["ich prüfen das angebot"]
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Thread B: Zeitwarnung")
 def test_warning_one_minute_before_limit(rig):
     """Bei 70 s Limit kommt die Warnung nach 10 s aufgenommenem Ton, nicht früher."""
     rig.config(max_seconds=70)
