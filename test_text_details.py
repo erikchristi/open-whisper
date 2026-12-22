@@ -1,0 +1,128 @@
+"""Feinheiten der Textbearbeitung: Fälle, die in der Durchsicht falsch liefen."""
+
+import json
+import time
+
+import pytest
+
+RAW = "heute kommt die rechnung"
+
+
+def polished(rig, spoken, answer, **settings):
+    """Diktiert spoken wörtlich, der Anbieter antwortet answer. Ergebnis: (Text, Hinweis)."""
+    from flow import config, polish
+
+    provider = rig.provider("mistral", "sk-test")
+    provider.polish = answer if callable(answer) else lambda text: answer
+    rig.settings(polish=True, provider="mistral", **settings)
+    return polish.finish_text(spoken, config.load_config(rig.config_path), ("", ""))
+
+
+# ---- Wörterbuch und Snippets ----
+
+@pytest.mark.parametrize("write, heard, spoken, expected", [
+    ("Große Straße", ["lange straße"], "in der lange straße", "in der Große Straße"),
+    ("Logikfusion", [], "die logikfusion kommt", "die Logikfusion kommt"),
+    ("IT", ["ei ti"], "it is ei ti", "it is IT"),
+    ("Logikfusion", ["logik fusion"], "der Logik. Fusion ist", "der Logik. Fusion ist"),
+    ("Müller GmbH & Co. KG", ["müller gmbh"], "die Müller GmbH & Co. KG", "die Müller GmbH & Co. KG"),
+], ids=["Eszett", "eigene Schreibweise", "Kurzes nur ueber heard", "nicht ueber Satzende", "nicht verdoppeln"])
+def test_dictionary_details(write, heard, spoken, expected):
+    """Ein zweiter Durchgang (nach dem Glätten) darf nichts mehr ändern."""
+    from flow import textrules
+
+    dictionary = [{"write": write, "heard": heard}]
+    assert textrules.apply_dictionary(spoken, dictionary) == expected
+    assert textrules.apply_dictionary(expected, dictionary) == expected
+
+
+def test_literal_placeholder_stays(rig):
+    """Ein diktiertes [[1]] bleibt stehen, das Snippet landet trotzdem an seiner Stelle."""
+    snippets = [{"trigger": "viele grüße", "text": "Gruß\nMax"}]
+    assert polished(rig, "siehe [[1]] bitte viele grüße", lambda text: text, snippets=snippets) == (
+        "siehe [[1]] bitte Gruß\nMax", "")
+
+
+# ---- Antwort des Modells ----
+
+@pytest.mark.parametrize("answer", [
+    "„{}“", '"{}"', "**{}**", "```\n{}\n```", "Korrigierter Text: {}", "Hier ist der korrigierte Text:\n\n{}",
+    "{} (Text korrigiert)", 'Hier ist der korrigierte Text:\n"{}"',
+])
+def test_wrapping_is_removed(rig, answer):
+    """Was das Modell um den Text legt, wird nicht mit eingefügt."""
+    assert polished(rig, RAW, answer.format("Heute kommt die Rechnung.")) == ("Heute kommt die Rechnung.", "")
+
+
+def test_dictated_quotes_stay(rig):
+    """Anführungszeichen, die schon im Diktat stehen, sind keine Verpackung."""
+    assert polished(rig, '"heute kommt die rechnung"', '"Heute kommt die Rechnung."')[0] == '"Heute kommt die Rechnung."'
+
+
+LONG = " ".join(f"Im Kapitel {i} geht es um Dinge, die uns im Alltag begegnen." for i in range(1, 31))
+
+
+@pytest.mark.parametrize("spoken, answer", [
+    (LONG, LONG[: len(LONG) * 52 // 100]),
+    ("der termin ist am 12. mai um 14 uhr", "Der Termin ist am 13. Mai um 14 Uhr."),
+    ("wie spät ist es", "Es ist 15 Uhr."),
+    ("der vertrag gilt nicht für bestandskunden", "Der Vertrag gilt für Bestandskunden."),
+    ("nein, das geht nicht", "Nein, das geht."),
+], ids=["abgebrochen", "Zahl geaendert", "Frage beantwortet", "nicht verloren", "nein am Anfang"])
+def test_changed_meaning_is_rejected(rig, spoken, answer):
+    """Verfälscht die Antwort das Diktat, gilt der Rohtext, mit Hinweis."""
+    text, hint = polished(rig, spoken, answer)
+    assert text == spoken
+    assert "ohne Glättung" in hint
+
+
+@pytest.mark.parametrize("spoken, answer", [
+    ("am donnerstag ach nee quatsch am freitag", "Am Freitag."),
+    ("ich komme nicht am montag nein am dienstag", "Ich komme am Dienstag."),
+    ("das kostet zweitausendfünfhundert euro bis 2027", "Das kostet 2.500 Euro bis 2027."),
+    ("am 1. märz um 14 uhr 30", "Am 1. März um 14:30 Uhr."),
+    ("wir brauchen 3 dinge brot milch und käse", "Wir brauchen 3 Dinge:\n1. Brot\n2. Milch\n3. Käse"),
+    ("u s b", "USB"),
+    ("okey", "Okay."),
+])
+def test_normal_polishing_is_accepted(rig, spoken, answer):
+    """Selbstkorrekturen, Ziffern statt Zahlwörter und Listen sind keine Verfälschung."""
+    assert polished(rig, spoken, answer) == (answer, "")
+
+
+# ---- Anbieter ----
+
+def test_patience_when_rate_limited(rig, monkeypatch):
+    """Der Anbieter nimmt nur eine Anfrage je halbe Sekunde an: Trotzdem wird jeder Abschnitt glatt."""
+    from conftest import Provider
+
+    real, accepted = Provider._answer, []
+
+    def limited(provider, handler):
+        busy = accepted and time.monotonic() - accepted[-1] < 0.5
+        provider._problem = "429" if busy else None
+        if not busy:
+            accepted.append(time.monotonic())
+        real(provider, handler)
+
+    monkeypatch.setattr(Provider, "_answer", limited)
+    text = " ".join([LONG] * 5)
+    assert polished(rig, text, lambda section: section) == (text, "")
+    assert len(accepted) > 4, "Der Text wurde nicht aufgeteilt"
+
+
+@pytest.mark.parametrize("status, body, message", [
+    (429, {"message": "You exceeded your current quota. Please retry in 30s."}, "Zu viele Anfragen"),
+    (429, {"message": "You exceeded your current quota", "code": "insufficient_quota"}, "Kein Guthaben"),
+    (402, {"message": "You need a subscription to access this API."}, "Kein Guthaben oder Tarif"),
+], ids=["Google zu schnell", "OpenAI ohne Guthaben", "Mistral ohne Tarif"])
+def test_reason_is_named(status, body, message):
+    """Zu viele Anfragen und fehlendes Guthaben werden nicht verwechselt."""
+    import io
+    from email.message import Message
+    from urllib.error import HTTPError
+
+    from flow import providers
+
+    error = HTTPError("", status, "", Message(), io.BytesIO(json.dumps({"error": body}).encode()))
+    assert message in str(providers._http_problem(error, time.monotonic() + 5))

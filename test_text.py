@@ -7,7 +7,6 @@ import pytest
 from conftest import WORDS
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Thread C: Wörterbuch")
 @pytest.mark.parametrize("heard, write, spoken, spelling, expected", [
     ("ute", "Ute", "ute wartet eine minute häute", {}, "Ute wartet eine minute häute"),
     ("logik fusion", "Logikfusion", "hallo logik fusion und logik", {}, "hallo Logikfusion und logik"),
@@ -39,7 +38,6 @@ def reword_trigger(text):
     return re.sub("meine signatur", "unterschrift", text, flags=re.IGNORECASE)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Thread C: Snippets")
 @pytest.mark.parametrize("model, spelling", [
     (mangle_links, {}), (drop_unknown_tokens, {}), (reword_trigger, {}),
     (mangle_links, {"meine": "Meine", "signatur": "Signatur."}),
@@ -61,7 +59,6 @@ def test_snippet_stays_exact_despite_polishing(rig, model, spelling):
     assert provider.chats, "Es wurde gar nicht geglättet"
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="Thread C: Stil je App")
 def test_style_depends_on_app_but_title_stays_private(rig):
     """In Outlook gelten andere Anweisungen als in Slack. Der Fenstertitel geht nie hinaus."""
     provider = rig.provider("mistral", "sk-test")
