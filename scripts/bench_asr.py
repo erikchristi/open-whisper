@@ -273,16 +273,19 @@ def run_local(job):
     model.recognize(np.zeros(MODEL_RATE, dtype=np.float32), **options)
     meter = VramMeter() if cuda else None
     texts, seconds, audio_seconds = {}, 0.0, 0.0
-    for file, _ in job["clips"]:
-        mic = read_mic(file)
-        for name in job["resamplers"]:
-            audio = RESAMPLERS[name](mic, MIC_RATE, MODEL_RATE)
-            started = time.perf_counter()
-            texts.setdefault(name, []).append(model.recognize(audio, sample_rate=MODEL_RATE, **options))
-            seconds += time.perf_counter() - started
-            audio_seconds += len(audio) / MODEL_RATE
+    try:
+        for file, _ in job["clips"]:
+            mic = read_mic(file)
+            for name in job["resamplers"]:
+                audio = RESAMPLERS[name](mic, MIC_RATE, MODEL_RATE)
+                started = time.perf_counter()
+                texts.setdefault(name, []).append(model.recognize(audio, sample_rate=MODEL_RATE, **options))
+                seconds += time.perf_counter() - started
+                audio_seconds += len(audio) / MODEL_RATE
+    finally:
+        vram = meter.stop() if meter else None  # sonst liefe der Zähler nach einem Absturz weiter
     return {"texts": texts, "seconds_per_minute": 60 * seconds / audio_seconds, "load_seconds": load_seconds,
-            "ram": peak_ram(), "vram": meter.stop() if meter else None}
+            "ram": peak_ram(), "vram": vram}
 
 
 def run_voxtral(job):
