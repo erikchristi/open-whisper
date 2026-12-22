@@ -18,6 +18,7 @@ gemessen, wenn die GPU-Variante von onnxruntime installiert ist. setup.bat richt
   thorsten  eine Stimme, gutes Mikrofon, unkomprimiert 44,1 kHz (CC0, Thorsten-Voice)
 
 Alle werden in 48 kHz vorgelegt, wie von einem üblichen Mikrofon, und dann wie in der App umgerechnet.
+Eigene Aufnahmen sollten höchstens 30 s lang sein: Längere teilt nur die App, nicht dieser Vergleich.
 
 Ausgabe: Wortfehlerrate mit 95-%-Bereich (Bootstrap über die Aufnahmen), Abstand zur ersten Zeile
 desselben Vergleichs (paarweise, ebenfalls mit Bereich), Rechenzeit und Speicher. Enthält der
@@ -53,8 +54,8 @@ VOXTRAL_PRICE = 0.0035  # $ je Minute, voxtral-mini-transcribe-3, Stand 21.12.20
 PARAKEET = "nemo-parakeet-tdt-0.6b-v3"
 MODELS = {  # Name: (Quantisierung CPU, Quantisierung GPU, Optionen)
     PARAKEET: ("int8", None, {}),
-    # auf der GPU nur in voller Genauigkeit: fp16 kann onnx-asr 0.13 nicht laden, int8 liefert dort Unsinn
-    "nemo-canary-1b-v2": ("int8", None, {"language": "de", "target_language": "de", "pnc": True}),
+    # nur in voller Genauigkeit: int8 liefert Unsinn, und fp16 kann onnx-asr 0.13 nicht laden
+    "nemo-canary-1b-v2": (None, None, {"language": "de", "target_language": "de", "pnc": True}),
     "onnx-community/whisper-large-v3-turbo": ("int8", "fp16", {"language": "de"}),
 }
 HUGGINGFACE = "https://huggingface.co/datasets"
