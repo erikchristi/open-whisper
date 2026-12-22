@@ -35,7 +35,7 @@ def recognize(audio, cfg, transcriber):
 
 
 def _ask_mistral(audio, cfg):
-    key = secrets.get_key("mistral")
+    cfg, key = secrets.server_and_key("mistral", cfg)
     if not key:
         raise cloud_asr.CloudError("kein Key")
     url = cfg["provider_urls"].get("mistral")

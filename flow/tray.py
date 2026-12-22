@@ -1,4 +1,4 @@
-"""System-Tray-Icon (Mikrofon-Symbol) mit Statusanzeige, erneutem Versuch und Beenden."""
+"""System-Tray-Icon (Mikrofon-Symbol) mit Statusanzeige, Einstellungen, erneutem Versuch und Beenden."""
 
 import logging
 
@@ -27,7 +27,7 @@ def _make_image(color):
 
 
 class Tray:
-    def __init__(self, on_quit, get_status, on_retry, can_retry):
+    def __init__(self, on_quit, get_status, on_settings, on_retry, can_retry):
         self._get_status = get_status
         self.icon = pystray.Icon(
             "lokal_diktat",
@@ -36,6 +36,7 @@ class Tray:
             menu=pystray.Menu(
                 pystray.MenuItem(lambda item: self._get_status(), None, enabled=False),
                 pystray.Menu.SEPARATOR,
+                pystray.MenuItem("Einstellungen", lambda icon, item: on_settings()),
                 pystray.MenuItem("Letztes Diktat erneut versuchen", lambda icon, item: on_retry(),
                                  enabled=lambda item: can_retry()),
                 pystray.MenuItem("Beenden", lambda icon, item: on_quit()),

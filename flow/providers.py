@@ -216,7 +216,8 @@ def _template(provider):
     return PROVIDERS[provider]
 
 
-def _base_url(provider, cfg):
+def base_url(provider, cfg):
+    """Die geltende Basis-Adresse; ProviderError, wenn sie unbrauchbar ist."""
     own = cfg["provider_urls"].get(provider)
     url = (own.strip() if isinstance(own, str) else "") or _template(provider).url
     try:
@@ -232,7 +233,7 @@ def _base_url(provider, cfg):
 
 def _request(provider, cfg, key, path, body, deadline):
     """Schickt body (None = GET) und liefert die JSON-Antwort. Jeder Fehler wird ein ProviderError."""
-    url = _base_url(provider, cfg) + path
+    url = base_url(provider, cfg) + path
     if not key and provider != "custom":
         raise ProviderError("Kein API-Key")
     if key and not (key.isascii() and key.isprintable()):

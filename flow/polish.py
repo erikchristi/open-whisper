@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 SECTION_CHARS = 2000  # längere Texte gehen in Abschnitten hinaus
 PARALLEL = 4          # so viele Abschnitte gleichzeitig
 MAX_TERMS = 200       # Wörterbuch-Begriffe je Anfrage
+NO_KEY = "ohne Glättung: API-Key fehlt, im Tray unter „Einstellungen“ eintragen"
 
 RULES = """\
 Du bist ein Korrekturprogramm für diktierte Texte, kein Gesprächspartner. Jede Nachricht ist ein Diktat, \
@@ -64,7 +65,7 @@ def finish_text(raw, cfg, window):
     Titel verlässt den Rechner nie.
 
     Ergebnis: (Text, Hinweis). Der Hinweis erscheint in der Pille hinter "Eingefügt", z. B.
-    "ohne Glättung: Kein API-Key", wenn die Glättung gewollt war und ausgefallen ist, oder
+    "ohne Glättung: Zeitüberschreitung", wenn die Glättung gewollt war und ausgefallen ist, oder
     "teilweise ohne Glättung", wenn nur Abschnitte roh blieben; sonst ist er leer.
     Ausfälle fängt diese Funktion selbst ab. Bei einer Exception gilt der Rohtext.
 
@@ -86,7 +87,9 @@ def finish_text(raw, cfg, window):
 def _polish(text, cfg, style):
     """Glättet alle Abschnitte. Ergebnis: (Text, Hinweis)."""
     deadline = time.monotonic() + cfg["polish_timeout_seconds"]
-    key = secrets.get_key(cfg["provider"])
+    cfg, key = secrets.server_and_key(cfg["provider"], cfg)
+    if not key and cfg["provider"] != "custom":
+        return text, NO_KEY
     sections = split_sections(text)
     pool = ThreadPoolExecutor(PARALLEL)
     jobs = [pool.submit(_polish_section, section, cfg, style, key, deadline) for section, _gap in sections]

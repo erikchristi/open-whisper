@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Prüft eine Änderung an Open-Whisper (Lokales Diktat), indem die App im frischen Klon wirklich installiert und benutzt wird - Hotkey, Aufnahme, echtes Modell, Einfügen, Pille als Bild. Ohne Mikrofon und Bildschirm, nur mit Testdaten. Verwenden nach jeder Änderung an app.py, flow/, config.json, requirements.txt oder setup.bat, vor jedem Commit oder PR, und wenn jemand fragt, ob etwas funktioniert.
+description: Prüft eine Änderung an Open-Whisper (Lokales Diktat), indem die App im frischen Klon wirklich installiert und benutzt wird - Hotkey, Aufnahme, echtes Modell, Einfügen, Pille und Einstellungsfenster als Bild. Ohne Mikrofon und Bildschirm, nur mit Testdaten. Verwenden nach jeder Änderung an app.py, flow/, config.json, requirements.txt oder setup.bat, vor jedem Commit oder PR, und wenn jemand fragt, ob etwas funktioniert.
 ---
 
 # Verify: Open-Whisper wirklich benutzen
@@ -53,7 +53,7 @@ EOF
 ```
 
 Erwartet: `Klon abgesichert: C:\Temp\ow-verify`. Kommt nichts, gibt es den Ordner schon: erst
-Schritt 6, dann neu. `input_device` 9999 gibt es nicht, das Mikrofon bleibt also zu.
+Schritt 7, dann neu. `input_device` 9999 gibt es nicht, das Mikrofon bleibt also zu.
 
 ## 2. Installieren (CPU)
 
@@ -74,6 +74,7 @@ $PY test_recorder.py; echo "exit=$?"
 $PY test_pipeline.py; echo "exit=$?"
 $PY .claude/skills/verify/verify_app.py diktat out; echo "exit=$?"
 $PY .claude/skills/verify/verify_app.py start out; echo "exit=$?"
+$PY app.py --file "$TEMP/diktat_test.wav"; echo "exit=$?"
 ```
 
 Der erste Lauf auf einem Rechner lädt das Modell nach `~/.cache/huggingface` (int8, ca. 0,65 GB).
@@ -84,6 +85,7 @@ Diesen Cache nie löschen, die App des Nutzers braucht ihn.
 | `test_recorder.py` | Pre-Roll, Ringpuffer, Zeitlimit | `Alle Recorder-Tests bestanden.` |
 | `test_pipeline.py` | TTS-WAV, echtes Modell, Text | `OK – Pipeline funktioniert (3/4 Kernwörter erkannt).` ("Cursor" hört das Modell oft falsch) |
 | `verify_app.py diktat` | Tastendruck durch den registrierten Hook, Aufnahme in Echtzeit, Modell, Pille, Einfügen | `[OK]` für `f8_halten`, `f9_umschalten`, `stille`, `nur_angetippt` |
+| `app.py --file` | dieselbe TTS-WAV (von `test_pipeline.py`) als Datei, ohne App | der Satz auf stdout, davor höchstens `Hinweis: ohne Glättung ...` auf stderr |
 | `verify_app.py start` | `app.py` unverändert als Prozess, zweiter Start daneben | viermal `[OK]`, darunter `Zweitstart abgewiesen` |
 
 `start` endet mit `ABBRUCH`, wenn die App des Nutzers gerade läuft (gleicher Port). Dann den Nutzer
@@ -118,6 +120,16 @@ cd /c/Temp/ow-verify && .venv/Scripts/python.exe .claude/skills/verify/verify_ap
 Erwartet: `[OK] modell_fehlt`, Pille `Fehler: Modell nicht geladen ... Aufnahme gesichert`, nichts eingefügt,
 `exit=0`.
 
+Datei fehlt oder ist kein WAV:
+
+```bash
+cd /c/Temp/ow-verify && export PYTHONIOENCODING=utf-8 APPDATA=C:/Temp/ow-verify/out/profil PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring
+for f in gibt-es-nicht.wav README.md; do .venv/Scripts/python.exe app.py --file $f; echo "exit=$?"; done
+```
+
+Erwartet: `Fehler: Datei nicht gefunden: gibt-es-nicht.wav` und `Fehler: README.md ist keine lesbare WAV-Datei ...`,
+beide Male `exit=1`.
+
 Für eine eigene Änderung den passenden Fehlerfall ergänzen, nicht nur diese wiederholen.
 
 ## 5. Pille als Bild
@@ -139,19 +151,42 @@ Durchlauf im Ersatzfenster.
 Die Bilder sind das, was die Pille an Windows übergibt: Fenster mit Transparenz je Pixel lassen sich auf
 dem unsichtbaren Desktop nicht abfotografieren. Nur das Ersatzfenster ist echt fotografiert.
 
+## 6. Einstellungsfenster
+
+```bash
+cd /c/Temp/ow-verify && .venv/Scripts/python.exe .claude/skills/verify/verify_app.py einstellungen out; echo "exit=$?"
+```
+
+Dauert etwa 20 Sekunden. Öffnet das echte Fenster über den Tray-Eintrag, bedient es (Key, Modelle, Verbindungstest,
+Taste wählen, Speichern, Diktat in ein Feld, Esc) und fragt dabei nur einen Schein-Anbieter auf `127.0.0.1`. Keys landen in
+einer Ablage im Arbeitsspeicher. Attrappen sind Mikrofon, Sprachmodell, Zwischenablage und Strg+V.
+
+Erwartet: nur `[OK]`, zuletzt `OK: alle Fälle wie erwartet`, `exit=0`. Fehlerfälle: `falscher Key wird abgelehnt`,
+`unlesbare settings.json wird gemeldet`.
+
+Danach mit Read ansehen und zeigen, in `C:\Temp\ow-verify\out`: `einstellungen_*.png`, je Bereich eins, dazu
+`einstellungen_glaettung_key_abgelehnt.png`, `einstellungen_adresse_rueckfrage.png` und
+`einstellungen_aufnahmen_rueckfrage.png` (je drei Knöpfe neben dem Text),
+`einstellungen_rueckfrage.png`, `einstellungen_datei_unlesbar.png` und je
+Bereich `einstellungen_150_*.png` (Bildschirm mit 150 %). Auf abgeschnittenen Text, Kontrast und Abstände achten.
+
 ## Geändert -> ausführen
 
 | Geändert | Ausführen | Fehlerfall |
 |---|---|---|
 | `flow/recorder.py` | `test_recorder.py`, `test_pipeline.py` (Resampling), `diktat` | `stille`, `nur_angetippt`; `start` meldet Gerät 9999 in `out/app.log` und läuft weiter |
 | `flow/transcriber.py` | `test_pipeline.py`, `diktat` | falscher Modellname |
-| `flow/config.py`, `config.json` | `start`, dazu Block "Config" | kaputte Datei |
+| `flow/settings_window.py` | `einstellungen` | falscher Key, kaputte Datei |
+| `flow/providers.py`, `flow/secrets.py` | `einstellungen` | falscher Key |
+| `flow/history.py` | `diktat`, `einstellungen` | `diktat --modell gibt-es-nicht` |
+| `flow/file_mode.py` | `app.py --file` aus Schritt 3 | Datei fehlt, kein WAV |
+| `flow/config.py`, `config.json` | `start`, `einstellungen`, dazu Block "Config" | kaputte Datei |
 | `flow/overlay.py` | `overlay`, `diktat` | `fehler_ueberlang`, Ersatzfenster |
-| `app.py` | `diktat`, `start` | `diktat --modell gibt-es-nicht`, Zweitstart |
-| `flow/hotkey.py` | `diktat` (Tasten aus `config.json` des Klons, leer = F8/F9) | `nur_angetippt` |
+| `app.py` | `diktat`, `start`, `einstellungen`, `--file` | `diktat --modell gibt-es-nicht`, Zweitstart |
+| `flow/hotkey.py` | `diktat` (Tasten aus `config.json` des Klons, leer = F8/F9), `einstellungen` | `nur_angetippt` |
 | `flow/injector.py` | `diktat`, einmal mit `"paste_method": "type"` in der `config.json` des Klons | `stille`: nichts eingefügt, Zwischenablage unverändert |
 | `flow/shortcuts.py` | Block "Verknüpfungen" | |
-| `flow/tray.py` | `start` (nur: startet ohne Absturz) | |
+| `flow/tray.py` | `start` (nur: startet ohne Absturz), `einstellungen` | |
 | `setup.bat`, `requirements.txt` | Schritt 1 bis 3 komplett neu | |
 
 Config, kaputte Datei. Die App liest `config.json`, darüber `%APPDATA%\open-whisper\settings.json`, und
@@ -180,7 +215,7 @@ from flow import shortcuts as s
 print(s.create_desktop_shortcut(), s.create_startmenu_shortcut())" && find "$H" -name '*.lnk'
 ```
 
-## 6. Aufräumen
+## 7. Aufräumen
 
 Erst Bilder und Logs sichern, die gezeigt werden sollen. Dann:
 
@@ -202,6 +237,7 @@ Erwartet: beide Zahlen 0. Sonst genau diese Verknüpfung oder PID entfernen, kei
   Zwischenablage für die ganze Sitzung gilt
 - ob Windows einen physischen Tastendruck an den Hook liefert: `diktat` setzt direkt dahinter an
 - Tray-Icon und Menü, GPU/CUDA
+- Einstellungsfenster auf dem sichtbaren Desktop: Titelleiste, Wechsel zwischen echten Bildschirmen, echte Keys und Anbieter
 - Transparenz und Einblenden der Pille auf dem sichtbaren Desktop, echte Bildschirme mit 125 % und mehr,
   mehrere Bildschirme (die Skalierung ist in `overlay` nachgestellt)
 - Erkennungsqualität: TTS spricht sauberer als ein Mensch, ein Satz ist keine Messung

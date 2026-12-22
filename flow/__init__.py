@@ -1,4 +1,4 @@
-"""Lokales Diktat – Wispr-Flow-artige Diktier-App, komplett offline."""
+"""Lokales Diktat – Wispr-Flow-artige Diktier-App. Lokal, auf Wunsch mit Cloud-Anbietern."""
 
 __version__ = "1.0.0"
 
