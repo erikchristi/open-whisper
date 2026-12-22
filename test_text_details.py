@@ -103,6 +103,16 @@ def test_changed_meaning_is_rejected(rig, spoken, answer):
     ("Die Rechnung ist seit gestern bezahlt. Entschuldigung für die späte Antwort.",
      "Entschuldigung für die späte Antwort."),
     ("Der Kunde kommt am Montag in das Büro. Das war falsch.", "Das war falsch."),
+    ("Der Kunde kommt am Montag nicht in das Büro. Das war falsch. ", "Der Kunde kommt Montag."),
+    ("Das Angebot kostet 500 Euro. Mach den Entwurf bitte nochmal neu. Danach rufst du Anna an.",
+     "Danach rufst du Anna an."),
+    ("Das Angebot kostet jetzt 500 Euro. Ach ja. Danach rufst du bitte Anna an.", "Danach rufst du bitte Anna an."),
+    ("Der Zug kommt um acht. Nee, nochmal von vorne. Der Zug kommt nicht um neun.", "Der Zug kommt um neun."),
+    ("Du hast den Kunden am Telefon angeschrien. Das war falsch. Ruf ihn bitte an.", "Ruf ihn bitte an."),
+    ("Der Kunde will zwanzig Prozent Rabatt. Vergiss das. Wir bleiben beim alten Preis.",
+     "Wir bleiben beim alten Preis."),
+    ("Hast du die Rechnung an Herrn Klein geschickt? Stimmt nicht. Ich habe sie nie bekommen.",
+     "Ich habe sie nie bekommen."),
 ])
 def test_everyday_words_are_no_restart(rig, spoken, answer):
     """Neu angefangen hat nur, wer es in einem eigenen Satz sagt. Sonst darf weder ein "nicht" noch ein Satz fehlen."""

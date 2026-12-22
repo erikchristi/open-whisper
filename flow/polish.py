@@ -233,9 +233,11 @@ def plausible(text, reply):
 
 def _without_false_starts(text):
     """Das Diktat ohne verworfene Anläufe: ohne "Mist, nochmal von vorne." und den Satz davor."""
-    sentences = re.split(r"(?<=[.…!?])\s+", text)
-    restarts = {i for i, sentence in enumerate(sentences[:-1])  # danach muss noch etwas kommen
-                if i and AGAIN.search(sentence) and AROUND.fullmatch(AGAIN.sub(" ", sentence))}
+    sentences = re.split(r"(?<=[.…!?])\s+", text.strip())
+    words = [set(re.findall(r"\w+", sentence)) for sentence in sentences]
+    restarts = {i for i, sentence in enumerate(sentences[1:-1], 1)
+                if AGAIN.search(sentence) and AROUND.fullmatch(AGAIN.sub(" ", sentence))
+                and len(words[i - 1] & words[i + 1]) >= 2}  # der neue Anlauf ähnelt dem alten, sonst ist es Inhalt
     return " ".join(sentence for i, sentence in enumerate(sentences) if i not in restarts and i + 1 not in restarts)
 
 
