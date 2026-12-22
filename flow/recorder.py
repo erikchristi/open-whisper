@@ -208,8 +208,8 @@ class Recorder:
         """Beendet das Sammeln und liefert das Audio (auf sample_rate resampelt);
         der Stream bleibt offen.
 
-        Scheitert die Umrechnung (etwa weil der Speicher voll ist), bleibt die Aufnahme bis zum
-        nächsten start() erhalten, und stop() darf erneut gerufen werden."""
+        Scheitert die Umrechnung, liegen die Blöcke noch bis zum nächsten start() hier; ein zweiter
+        Aufruf versucht es noch einmal. Die App tut das bisher nicht."""
         with self._lock:
             self._collecting = False
         audio = _resample_chunks(self._chunks, self.capture_rate, self.sample_rate)
