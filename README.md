@@ -182,9 +182,10 @@ Dein Key liegt nur in der Windows-Anmeldeinformationsverwaltung, nicht in einer 
 
 **OpenRouter:** Ein Konto und ein Key für Hunderte Modelle verschiedener Firmen. In der Liste hilft Tippen: „mistral 3b“ zeigt
 nur Namen, in denen beides vorkommt. OpenRouter gibt deinen Text an den Betreiber des Modells weiter. Darauf weist dich das
-Fenster hin, wenn du OpenRouter zum ersten Mal wählst. Bevor du auf „Verstanden“ klickst, fragt das Fenster dort nichts ab. Die
-Modell-Liste kommt auch mit falschem Key, ob er stimmt, zeigt erst „Verbindung testen“. OpenRouter glättet nur, die Erkennung
-läuft weiter auf deinem Rechner oder bei Mistral.
+Fenster hin, wenn du OpenRouter zum ersten Mal wählst. Bevor du auf „Verstanden“ geklickt und gespeichert hast, geht kein Diktat
+dorthin, der Text wird ungeglättet eingefügt. Das gilt auch, wenn du OpenRouter von Hand in `settings.json` einträgst oder seine
+Adresse bei „Eigener Server“. Die Modell-Liste kommt auch mit falschem Key, ob er stimmt, zeigt erst „Verbindung testen“.
+OpenRouter glättet nur, die Erkennung läuft weiter auf deinem Rechner oder bei Mistral.
 
 **Eigener Server:** Damit kann auch der Text bei dir bleiben. Läuft zum Beispiel [Ollama](https://ollama.com) auf diesem
 Rechner, wählst du „Eigener Server“, lässt Adresse und Key, wie sie sind, und suchst dir das Modell aus der Liste. Es geht
@@ -291,7 +292,7 @@ Hinweise und Fehler gehen nach stderr, und bei einem Fehler ist der Exit-Code un
 | Verlauf und gesicherte Aufnahmen | in `%APPDATA%\open-whisper` | nichts |
 | API-Keys | in der Windows-Anmeldeinformationsverwaltung | nur an den Anbieter, zu dem sie gehören |
 
-Je nach Betreiber kann dein Text bei OpenRouter-Modellen gespeichert oder zum Training genutzt werden. Die App schränkt das nicht
+Je nach Betreiber kann das bei OpenRouter-Modellen gespeichert oder zum Training genutzt werden. Die App schränkt das nicht
 ein. Das geht in den Datenschutz-Einstellungen deines OpenRouter-Kontos. Schließt du dort Betreiber aus, kann ein Modell
 wegfallen, dann meldet die App „im OpenRouter-Konto ausgeschlossen“ und fügt den Text ungeglättet ein.
 
@@ -322,6 +323,7 @@ Die Datei `app.log` im Projektordner enthält alle Meldungen im Einzelnen.
 | **„ohne Glättung“ mit einem anderen Grund** | Der Text ist da, nur ungeglättet. „Verbindung testen“ unter „Glättung“ prüft Key und Modell. Bei „Zeitüberschreitung“ war der Anbieter zu langsam |
 | **„Kein Guthaben oder Tarif beim Anbieter“** | Lade dein Konto beim Anbieter auf oder wähl einen anderen |
 | **„… im OpenRouter-Konto ausgeschlossen“** | Wähl ein anderes Modell oder lockere die Datenschutz-Einstellungen in deinem OpenRouter-Konto. Vielleicht ist auch nur der Modellname falsch oder gerade kein Betreiber frei |
+| **„OpenRouter erst in den Einstellungen bestätigen“** | Öffne „Glättung“, lies den Hinweis, klick auf „Verstanden“ und dann auf „Speichern“ |
 | **„API-Key abgelehnt“** | Der Key stimmt nicht oder gehört zu einem anderen Anbieter. Erzeuge einen neuen und trag ihn ein |
 | **Die Balken bewegen sich nicht** | Die App hört das falsche Mikrofon. Wähl es unter „Aufnahme“ und starte die App neu. In `app.log` steht „Mikrofon-Stream aktiv“, wenn Ton ankommt |
 | **„Mikrofon-Fehler“** | Prüf, ob das Mikrofon angesteckt ist und ob Windows Desktop-Apps den Zugriff darauf erlaubt. Danach die App neu starten |
@@ -357,7 +359,7 @@ Die App liest beide Dateien vor jedem Diktat neu. Nur `hotkey_*`, `input_device`
 | `polish` | `true` | Glättung an oder aus |
 | `polish_timeout_seconds` | `20` | so lange wartet die App auf die Glättung, dann gilt der ungeglättete Text |
 | `provider` | `"mistral"` | `mistral`, `openai`, `groq`, `google`, `deepseek`, `openrouter` oder `custom` (eigener Server) |
-| `openrouter_accepted` | `false` | `true`, sobald du den Hinweis zu OpenRouter bestätigt und gespeichert hast. Dann erscheint er nicht mehr |
+| `openrouter_accepted` | `false` | `true`, sobald du den Hinweis zu OpenRouter bestätigt und gespeichert hast. Ohne `true` geht nichts an OpenRouter |
 | `models` | `{}` | Modell je Anbieter, zum Beispiel `{"groq": "openai/gpt-oss-20b"}` |
 | `provider_urls` | `{}` | Adresse je Anbieter, zum Beispiel `{"custom": "http://127.0.0.1:11434/v1"}` |
 | `dictionary` | `[]` | `[{"write": "Logikfusion", "heard": ["logik fusion"]}]` |
