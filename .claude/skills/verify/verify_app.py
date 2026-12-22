@@ -454,8 +454,10 @@ class FakeProvider(http.server.ThreadingHTTPServer):
 
     KEY = "test-key-richtig"
 
-    def __init__(self):
-        self.seen = []
+    def __init__(self, models=("testmodell-gross", "testmodell-klein", "testmodell-mittel")):
+        self.seen, self.models = [], models
+        self.go = threading.Event()  # solange nicht gesetzt, wartet jede Antwort
+        self.go.set()
         super().__init__(("127.0.0.1", 0), FakeProviderAnswers)
         self.url = f"http://127.0.0.1:{self.server_port}/v1"
         threading.Thread(target=self.serve_forever, daemon=True).start()
@@ -466,10 +468,11 @@ class FakeProviderAnswers(http.server.BaseHTTPRequestHandler):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         key = self.headers.get("Authorization", "").removeprefix("Bearer ")
         self.server.seen.append(key)
+        self.server.go.wait(10)
         if key != self.server.KEY:
             status, reply = 401, {"error": {"message": f"Incorrect API key provided: {key}"}}
         elif self.path.endswith("/models"):
-            status, reply = 200, {"data": [{"id": f"testmodell-{n}"} for n in ("gross", "klein", "mittel")]}
+            status, reply = 200, {"data": [{"id": name} for name in self.server.models]}
         else:
             text = json.loads(body)["messages"][-1]["content"]
             status, reply = 200, {"choices": [{"finish_reason": "stop", "message": {"content": text}}]}
@@ -495,7 +498,7 @@ def run_einstellungen(out):
     from PIL import ImageGrab
 
     import app as app_module
-    from flow import config, injector, overlay
+    from flow import config, injector, overlay, providers
     from flow import recorder as recorder_module
 
     logging.basicConfig(filename=out / "einstellungen.log", filemode="w", encoding="utf-8", level=logging.INFO)
@@ -519,13 +522,19 @@ def run_einstellungen(out):
     clip = {"text": "ALTER INHALT"}
     pyperclip.copy = injector.pyperclip.copy = lambda text: clip.update(text=text)
     pyperclip.paste = injector.pyperclip.paste = lambda: clip["text"]
-    names = ("Mikrofon (USB Audio)", "Headset (Bluetooth)")
+    names = ("Mikrofon (USB Audio)", "Headset (Bluetooth)",
+             "Mikrofonarray am Bildschirm im Besprechungsraum mit Geräuschunterdrückung und Echo-Filter (USB Audio)")
     recorder_module.sd.query_hostapis = lambda *_args: [{"name": "Windows WASAPI"}]
     recorder_module.sd.query_devices = lambda *_args: [
         {"index": i, "name": name, "hostapi": 0, "max_input_channels": 1} for i, name in enumerate(names)]
     recorder_module.Recorder.open = recorder_module.Recorder._ensure_stream = lambda rec: None
 
     server = FakeProvider()
+    # Erfundene Namen, dazu die echte Vorgabe. Mistral liegt für diesen Lauf auf diesem Rechner
+    kinds = ("klein", "mittel", "gross", "code", "denker", "turbo")
+    mistral = providers.PROVIDERS["mistral"]
+    many = FakeProvider([mistral.model, *(f"beispiel-{kind}-{n}" for kind in kinds for n in range(2506, 2510))])
+    providers.PROVIDERS["mistral"] = mistral._replace(url=many.url)
     settings_file = config.data_dir() / "settings.json"
     config.write_json(settings_file, {
         "shortcuts_prompted": True, "input_device": None, "hotkey_ptt": "f8", "hotkey_toggle": "f9",
@@ -570,7 +579,7 @@ def run_einstellungen(out):
         code = keyboard.key_to_scan_codes(name)[0]
         passes = keyboard._listener.direct_callback(keyboard.KeyboardEvent(kind, code, name=name))
         if passes:
-            tk_name = {"esc": "Escape"}.get(name, name.upper())
+            tk_name = {"esc": "Escape", "down": "Down"}.get(name, name.upper())
             (app.root.focus_get() or window.win).event_generate(f"<Key{'Press' if kind == 'down' else 'Release'}-{tk_name}>")
         return passes
 
@@ -604,6 +613,40 @@ def run_einstellungen(out):
 
     def status():
         return window.status.cget("text")
+
+    def click_field(box, x=None):
+        """Klick auf den Pfeil eines Auswahlfelds, mit x auf die Stelle davor."""
+        run(seconds=0.1)
+        box._field.event_generate("<Button-1>", x=x or box.winfo_width() - 12, y=12)
+        run(seconds=0.1)
+
+    def list_text(box):
+        canvas = box._list
+        return "\n".join(canvas.itemcget(i, "text") for i in canvas.find_all() if canvas.type(i) == "text")
+
+    def fits_field(box):
+        """Liegt die offene Liste genau am Feld, ganz im Fenster und über allem anderen?"""
+        panel, win = box._list, window.win
+        top, bottom = panel.winfo_rooty(), panel.winfo_rooty() + panel.winfo_height()
+        touches = bottom == box.winfo_rooty() if box._up else top == box.winfo_rooty() + box.winfo_height()
+        flush = (panel.winfo_rootx(), panel.winfo_width()) == (box.winfo_rootx(), box.winfo_width())
+        return (box.is_open and touches and flush
+                and win.winfo_rooty() <= top and bottom <= win.winfo_rooty() + win.winfo_height()
+                and win.winfo_containing(panel.winfo_rootx() + 20, top + 20) is panel)
+
+    def slowest_call(seconds):
+        """So lange wartet währenddessen ein Aufruf aus einem anderen Thread auf die Oberfläche (App.ui)."""
+        waits, end = [], time.monotonic() + seconds
+
+        def ask():
+            while time.monotonic() < end:
+                asked = time.monotonic()
+                app.ui(lambda asked=asked: waits.append(time.monotonic() - asked))
+                time.sleep(0.02)
+
+        threading.Thread(target=ask).start()
+        run(seconds=seconds + 0.2)
+        return max(waits)
 
     def answers_fit(*texts):
         """Stehen genau diese Knöpfe von links nach rechts neben der Rückfrage, ohne Überlappung?"""
@@ -641,6 +684,80 @@ def run_einstellungen(out):
     shot("erkennung_mistral")
     window._asr.set("local")
 
+    # Auswahllisten, bedient mit Klicks und Tasten
+    window.show_page("glaettung")
+    run(seconds=0.3)
+    model = window.model_box
+    check("Öffnen des Fensters fragt keinen Anbieter", many.seen == [])
+    click_field(window.provider_box)
+    check("Anbieter: Liste liegt am Feld", fits_field(window.provider_box),
+          list_text(window.provider_box).replace("\n", ", "))
+    shot("liste_anbieter")
+    tap("esc")
+    check("Esc schließt nur die Liste", not window.provider_box.is_open and window.visible and not window._question)
+    click_field(model)
+    check("ohne Key keine Anfrage", "Mit einem API-Key" in list_text(model) and many.seen == [])
+    shot("liste_ohne_key")
+    window._polish_key.entry.insert(0, "test-key-falsch")
+    model.close()
+    click_field(model)
+    run(lambda: "abgelehnt" in list_text(model))
+    check("Fehler steht in der Liste", "API-Key abgelehnt" in list_text(model) and "Noch einmal" in list_text(model))
+    shot("liste_fehler")
+    tap("esc")
+    window._polish_key.entry.set(many.KEY)
+    many.go.clear()
+    click_field(model)
+    check("Liste zeigt, dass sie lädt", "Lade Modelle …" in list_text(model) and fits_field(model))
+    shot("liste_laedt")
+    many.go.set()
+    run(lambda: "beispiel" in list_text(model))
+    check("25 Modelle, Vorgabe oben", len(model._shown) == 25 and model._shown[0] == mistral.model
+          and "empfohlen" in list_text(model) and fits_field(model), f"{len(many.seen)} Anfragen")
+    for name in ("down", "down", "down"):
+        tap(name)
+    shot("liste_modelle")
+    wait = slowest_call(2.0)
+    check("offene Liste hält die App nicht an", model.is_open and wait < 0.2, f"längste Wartezeit {wait * 1000:.0f} ms")
+    pressed = time.monotonic()
+    key("f8", "down")
+    started = run(lambda: app.state == "recording" and is_open(app.overlay), 3)
+    check("F8 startet bei offener Liste eine Aufnahme samt Pille", started and model.is_open,
+          f"nach {(time.monotonic() - pressed) * 1000:.0f} ms")
+    reached = tap("esc")
+    run(lambda: app.state == "idle", 3)
+    check("Esc gehört dann der Aufnahme, danach der Liste", not reached and model.is_open and app.state == "idle")
+    key("f8", "up")
+    tap("esc")
+    check("jetzt ist die Liste zu, das Fenster offen", not model.is_open and window.visible)
+    for letter in "code":
+        model._entry.event_generate(f"<Key-{letter}>")
+    run(seconds=0.2)
+    check("Tippen filtert", model._shown == [f"beispiel-code-{n}" for n in range(2506, 2510)] and fits_field(model))
+    shot("liste_gefiltert")
+    for letter in "xy":
+        model._entry.event_generate(f"<Key-{letter}>")
+    run(seconds=0.2)
+    check("kein Treffer behält die Eingabe", "Kein Treffer" in list_text(model) and model._entry.get() == "codexy")
+    shot("liste_kein_treffer")
+    click_field(model)
+    check("der Pfeil zeigt wieder alle", len(model._shown) == 25 and model._entry.get() == "codexy")
+    window.win.geometry(f"+{window.win.winfo_x() + 20}+{window.win.winfo_y()}")
+    run(seconds=0.3)
+    check("Verschieben schließt die Liste", not model.is_open)
+    window._connections["mistral"].model.set("beispiel-mittel-2508")
+    click_field(model)
+    check("die gewählte Zeile ist zu sehen", "beispiel-mittel-2508" in list_text(model))
+    shot("liste_gewaehlt")
+    window.show_page("aufnahme")
+    check("Bereichswechsel schließt die Liste", not model.is_open)
+    click_field(window.mic_box)
+    check("Mikrofon: lange Namen gekürzt", fits_field(window.mic_box) and "…" in list_text(window.mic_box))
+    shot("liste_mikrofon")
+    tap("esc")
+    window._connections["mistral"].key.set("")
+    window._connections["mistral"].model.set("")
+
     # Fehlerfall: Der Anbieter lehnt den Key ab
     window.show_page("glaettung")
     window._provider_label.set("Eigener Server")
@@ -656,10 +773,19 @@ def run_einstellungen(out):
     shot("glaettung_key_abgelehnt")
 
     window._polish_key.entry.set(server.KEY)
-    click("Modelle laden")
-    run(lambda: "geladen" in window.connection_note.cget("text"))
-    check("Modelle laden", window.model_box.cget("values") == [f"testmodell-{n}" for n in ("gross", "klein", "mittel")],
-          window.connection_note.cget("text"))
+    click_field(model)
+    run(lambda: "gross" in list_text(model))
+    check("Liste des eigenen Servers", model._shown == list(server.models) and fits_field(model))
+    shot("liste_eigener_server")
+    tap("esc")
+    window.win.geometry("900x560")  # so niedrig, dass unter dem Feld kein Platz mehr ist
+    run(seconds=0.3)
+    click_field(model)
+    check("ohne Platz darunter klappt die Liste nach oben", model._up and fits_field(model))
+    shot("liste_nach_oben")
+    tap("esc")
+    window.win.geometry(f"900x{window._height}")
+    run(seconds=0.3)
     click("Verbindung testen")
     run(lambda: "steht" in window.connection_note.cget("text"))
     note = window.connection_note.cget("text")
@@ -753,6 +879,20 @@ def run_einstellungen(out):
     for page in window._pages:
         window.show_page(page)
         shot(f"150_{page}")
+    window.show_page("glaettung")
+    click_field(window.provider_box)
+    check("150 %: Anbieter-Liste liegt am Feld", fits_field(window.provider_box))
+    shot("150_liste_anbieter")
+    tap("esc")
+    window._provider_label.set("Mistral")
+    window._show_provider()
+    window._connections["mistral"].key.set(many.KEY)
+    click_field(model)
+    run(lambda: "beispiel" in list_text(model))
+    check("150 %: Modell-Liste liegt am Feld", fits_field(model))
+    shot("150_liste_modelle")
+    tap("esc")
+    window._connections["mistral"].key.set("")
     window.close()
     app.quit()
     log_file = (out / "einstellungen.log").read_text(encoding="utf-8")

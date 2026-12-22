@@ -157,18 +157,21 @@ dem unsichtbaren Desktop nicht abfotografieren. Nur das Ersatzfenster ist echt f
 cd /c/Temp/ow-verify && .venv/Scripts/python.exe .claude/skills/verify/verify_app.py einstellungen out; echo "exit=$?"
 ```
 
-Dauert etwa 20 Sekunden. Öffnet das echte Fenster über den Tray-Eintrag, bedient es (Key, Modelle, Verbindungstest,
+Dauert etwa 30 Sekunden. Öffnet das echte Fenster über den Tray-Eintrag, bedient es (Auswahllisten, Key, Verbindungstest,
 Taste wählen, Speichern, Diktat in ein Feld, Esc) und fragt dabei nur einen Schein-Anbieter auf `127.0.0.1`. Keys landen in
 einer Ablage im Arbeitsspeicher. Attrappen sind Mikrofon, Sprachmodell, Zwischenablage und Strg+V.
 
-Erwartet: nur `[OK]`, zuletzt `OK: alle Fälle wie erwartet`, `exit=0`. Fehlerfälle: `falscher Key wird abgelehnt`,
-`unlesbare settings.json wird gemeldet`.
+Erwartet: nur `[OK]`, zuletzt `OK: alle Fälle wie erwartet`, `exit=0`. Fehlerfälle: `Fehler steht in der Liste`,
+`falscher Key wird abgelehnt`, `unlesbare settings.json wird gemeldet`. Bei `offene Liste hält die App nicht an` steht die
+längste Wartezeit der Oberfläche, üblich sind etwa 35 ms.
 
 Danach mit Read ansehen und zeigen, in `C:\Temp\ow-verify\out`: `einstellungen_*.png`, je Bereich eins, dazu
 `einstellungen_glaettung_key_abgelehnt.png`, `einstellungen_adresse_rueckfrage.png` und
 `einstellungen_aufnahmen_rueckfrage.png` (je drei Knöpfe neben dem Text),
 `einstellungen_rueckfrage.png`, `einstellungen_datei_unlesbar.png` und je
-Bereich `einstellungen_150_*.png` (Bildschirm mit 150 %). Auf abgeschnittenen Text, Kontrast und Abstände achten.
+Bereich `einstellungen_150_*.png` (Bildschirm mit 150 %). Dazu die Auswahllisten, `einstellungen_liste_*.png` und
+`einstellungen_150_liste_*.png`: bündig am Feld, eine Umrandung um beides, nichts scheint durch. Auf abgeschnittenen Text,
+Kontrast und Abstände achten.
 
 ## Geändert -> ausführen
 
@@ -176,7 +179,7 @@ Bereich `einstellungen_150_*.png` (Bildschirm mit 150 %). Auf abgeschnittenen Te
 |---|---|---|
 | `flow/recorder.py` | `test_recorder.py`, `test_pipeline.py` (Resampling), `diktat` | `stille`, `nur_angetippt`; `start` meldet Gerät 9999 in `out/app.log` und läuft weiter |
 | `flow/transcriber.py` | `test_pipeline.py`, `diktat` | falscher Modellname |
-| `flow/settings_window.py` | `einstellungen` | falscher Key, kaputte Datei |
+| `flow/settings_window.py`, `flow/select_box.py` | `einstellungen` | falscher Key, kaputte Datei |
 | `flow/providers.py`, `flow/secrets.py` | `einstellungen` | falscher Key |
 | `flow/history.py` | `diktat`, `einstellungen` | `diktat --modell gibt-es-nicht` |
 | `flow/file_mode.py` | `app.py --file` aus Schritt 3 | Datei fehlt, kein WAV |
