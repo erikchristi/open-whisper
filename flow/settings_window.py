@@ -369,7 +369,7 @@ class SettingsWindow:
                 and needs_model["provider"] == "custom" and not _text(models, "custom"):
             raise _Problem("glaettung", "Für den eigenen Server fehlt noch der Name des Modells")
         if repair:
-            changes = {**{name: cfg[name] for name in repairable() & VISIBLE}, **changes}
+            changes = {**{name: new.get(name, base[name]) for name in repairable() & VISIBLE}, **changes}
         return changes
 
     def _changed_urls(self, cfg):
@@ -398,7 +398,7 @@ class SettingsWindow:
 
     # ---- Speichern ----
 
-    def save(self, then=lambda: None, confirmed=False, drop_keys=()):
+    def save(self, then=lambda: None, confirmed=False, drop_keys=(), drop_recordings=False):
         """Speichert Einstellungen und neue Keys, danach then(). Schlägt etwas fehl, bleibt das
         Fenster offen und sagt es.
 
@@ -427,13 +427,21 @@ class SettingsWindow:
             self._say("Es gibt nichts zu speichern.", MUTED)
             then()
             return
+        lost = self._history.recordings()
+        if lost and not drop_recordings and changes.get("history") is False and not now["history"] and not history_is_off():
+            # Bisher war der Verlauf nur vorsichtshalber aus, gespeichert hieße es: vom Nutzer abgeschaltet
+            self._ask(f"Speicherst du mit Verlauf aus, {'wird' if lost == 1 else 'werden'} beim Beenden {lost} gesicherte "
+                      f"Aufnahme{'' if lost == 1 else 'n'} gelöscht.",
+                      ("Verlauf einschalten", lambda: (self._keep_history.set(True), self.save(then, confirmed, drop_keys))),
+                      ("Aufnahmen löschen", lambda: self.save(then, confirmed, drop_keys, True)))
+            return
         moved = self._moved(changes)
         unsure = [name for name in moved if name not in keys and self._connections[name].key_saved is not False]
         if unsure and not confirmed:
             names = ", ".join(self._labels[name] for name in unsure)
             self._ask(f"Neue Adresse für „{names}“: Soll der gespeicherte API-Key künftig dorthin gehen?",
-                      ("Key löschen", lambda: self.save(then, True, unsure)),
-                      ("Key dorthin senden", lambda: self.save(then, True)))
+                      ("Key löschen", lambda: self.save(then, True, unsure, drop_recordings)),
+                      ("Key dorthin senden", lambda: self.save(then, True, (), drop_recordings)))
             return
         self._set_saving(True)
         self._sent = self._entered()
@@ -884,7 +892,9 @@ class SettingsWindow:
         self._entries = []
         self._switch(page, "Verlauf führen", self._keep_history).pack(anchor="w")
         self._note(page, "Die letzten 100 Diktate, nur auf diesem Rechner. Ausgeschaltet kommt nichts Neues dazu, "
-                         "Vorhandenes bleibt, bis du es löschst.").pack(anchor="w", pady=(4, 12))
+                         "und die App löscht beim Beenden gesicherte Aufnahmen. Vorhandene Texte bleiben, bis du sie "
+                         "löschst.").pack(
+            anchor="w", pady=(4, 12))
         frame, self.history_list = self._listbox(page)
         frame.pack(fill="both", expand=True)
         self.history_list.bind("<<ListboxSelect>>", self._show_entry)

@@ -127,6 +127,10 @@ class History:
         """Lässt sich das Diktat noch einmal erkennen?"""
         return entry.id in self._unsaved or self._wav(entry).exists()
 
+    def recordings(self):
+        """Zahl der gesicherten Aufnahmen auf der Platte."""
+        return sum(1 for _path in self._recordings.glob("*.wav"))
+
     def is_on_disk(self, entry):
         return self._wav(entry).exists()
 

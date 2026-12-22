@@ -605,6 +605,14 @@ def run_einstellungen(out):
     def status():
         return window.status.cget("text")
 
+    def answers_fit(*texts):
+        """Stehen genau diese Knöpfe von links nach rechts neben der Rückfrage, ohne Überlappung?"""
+        left = window.status.winfo_rootx() + window.status.winfo_reqwidth()
+        buttons = sorted(window._answers, key=lambda button: button.winfo_rootx())
+        right = buttons[-1].winfo_rootx() + buttons[-1].winfo_width()
+        return ([b.cget("text") for b in buttons] == list(texts) and left <= buttons[0].winfo_rootx()
+                and right <= window.win.winfo_rootx() + window.win.winfo_width())
+
     app.run()
     started = time.monotonic()
     tray_click("Einstellungen")
@@ -674,12 +682,8 @@ def run_einstellungen(out):
     window._connections["custom"].url.set("https://neu.example/v1")
     click("Speichern")
     run(seconds=0.2)
-    left = window.status.winfo_rootx() + window.status.winfo_reqwidth()
-    buttons = sorted(window._answers, key=lambda button: button.winfo_rootx())
-    fits = left <= buttons[0].winfo_rootx() and buttons[-1].winfo_rootx() + buttons[-1].winfo_width() <= (
-        window.win.winfo_rootx() + window.win.winfo_width())
     check("neue Adresse: Rückfrage mit drei Knöpfen, alles hat Platz",
-          [b.cget("text") for b in buttons] == ["Key löschen", "Key dorthin senden", "Abbrechen"] and fits, status())
+          answers_fit("Key löschen", "Key dorthin senden", "Abbrechen"), status())
     shot("adresse_rueckfrage")
     click("Abbrechen")
     saved = json.loads(settings_file.read_text(encoding="utf-8"))
@@ -724,6 +728,14 @@ def run_einstellungen(out):
     run(lambda: window.visible)
     check("unlesbare settings.json wird gemeldet", "nicht lesbar" in status(), status())
     shot("datei_unlesbar")
+    click("Speichern")
+    run(seconds=0.2)
+    fits = answers_fit("Verlauf einschalten", "Aufnahmen löschen", "Abbrechen")
+    check("Rückfrage, bevor die gesicherte Aufnahme verloren geht, alles hat Platz",
+          "1 gesicherte Aufnahme gelöscht" in status() and fits, status())
+    shot("aufnahmen_rueckfrage")
+    click("Abbrechen")
+    check("Abbrechen speichert nichts", settings_file.read_text(encoding="utf-8") == "{kaputt" and window.visible)
     window.close()
     settings_file.write_bytes(good)
 

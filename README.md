@@ -158,7 +158,7 @@ wenn du sie in der Datei änderst.
 Ist eine der Dateien unlesbar, meldet die Pille das nach dem Diktat. Bis dahin gilt der letzte lesbare
 Stand von `settings.json`; ohne den bleiben Verlauf und Glättung aus. Gesicherte Aufnahmen löscht die App nur, wenn du
 den Verlauf selbst abgeschaltet hast. Unbrauchbare Werte nennt das Einstellungsfenster, Speichern ersetzt sie durch die
-dort gezeigten.
+dort gezeigten. Gingen dabei gesicherte Aufnahmen verloren, fragt es vorher.
 
 | Option | Voreinstellung | Bedeutung |
 |---|---|---|

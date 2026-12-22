@@ -411,6 +411,83 @@ def test_unusable_values_are_repaired_by_saving(rig):
     assert stored(rig) == {"history": False, "max_seconds": 1200, "polish": False}
 
 
+def lose_dictation(rig):
+    """Ein gescheitertes Diktat: Seine Aufnahme liegt danach gesichert auf der Platte."""
+    rig.settings(polish=False)
+    rig.start()
+    rig.asr.fail = RuntimeError("kaputt")
+    rig.dictate("die rechnung kommt morgen")
+    rig.asr.fail = None
+
+
+def recordings(rig):
+    return len(list((rig.data / "recordings").glob("*.wav")))
+
+
+@pytest.mark.parametrize("content", ["{kaputt", '{"history": "ja", "polish": false}'])
+@pytest.mark.parametrize("answer, history, kept", [
+    ("Verlauf einschalten", True, 1), ("Aufnahmen löschen", False, 0), ("Abbrechen", None, 1)])
+def test_repair_asks_before_recordings_are_lost(rig, content, answer, history, kept):
+    """Der Verlauf ist nur vorsichtshalber aus. Speichern machte daraus "abgeschaltet" und kostete die Aufnahmen."""
+    lose_dictation(rig)
+    rig.quit()
+    (rig.data / "settings.json").write_text(content, encoding="utf-8")
+    rig.start()
+    window = Window(rig)
+    window.real._minutes.set("5")
+    window.click("Speichern")
+    assert "1 gesicherte Aufnahme gelöscht" in window.status, "Keine Rückfrage"
+    assert (rig.data / "settings.json").read_text(encoding="utf-8") == content, "Schon vor der Antwort gespeichert"
+    window.click(answer)
+    if history is None:
+        assert (rig.data / "settings.json").read_text(encoding="utf-8") == content
+        assert window.real.visible and window.real._minutes.get() == "5"
+    else:
+        assert "Gespeichert" in window.status
+        assert (stored(rig)["history"], stored(rig)["max_seconds"]) == (history, 300)
+    rig.quit()
+    rig.start()
+    assert recordings(rig) == kept
+
+
+def test_repair_question_and_address_question(rig):
+    """Beide Rückfragen nacheinander beim Schließen: Jede kommt einmal, danach ist gespeichert und zu."""
+    lose_dictation(rig)
+    rig.quit()
+    rig.settings(history="ja", provider="custom", models={"custom": "m"})
+    rig.set_key("custom", KEY)
+    rig.start()
+    window = Window(rig)
+    window.connection("custom").url.set("https://neu.example/v1")
+    window.real.close()
+    [button] = [b for b in window.real._answers if b.cget("text") == "Speichern"]
+    button.invoke()
+    window.click("Aufnahmen löschen")
+    assert "Neue Adresse" in window.status
+    window.click("Key dorthin senden")
+    assert not window.real.visible and stored(rig)["history"] is False
+
+
+def test_switching_history_off_on_purpose_does_not_ask(rig):
+    """Wer den Verlauf selbst abschaltet, wird nicht gefragt. Was dann gelöscht wird, steht neben dem Schalter."""
+    lose_dictation(rig)
+    window = Window(rig)
+    assert "die App löscht beim Beenden gesicherte Aufnahmen" in window.all_texts()
+    window.real._keep_history.set(False)
+    window.save()
+    assert "Gespeichert" in window.status and stored(rig)["history"] is False
+    rig.quit()
+    assert recordings(rig) == 0
+
+
+def test_repair_writes_what_the_window_shows(window):
+    """Der Wert geht erst kaputt, als das Fenster schon offen ist: Es zeigt "an", also wird "an" gespeichert."""
+    window.rig.settings(history="ja")
+    assert window.real._keep_history.get()
+    window.save()
+    assert stored(window.rig)["history"] is True
+
+
 def test_late_key_lookup_does_not_undo_saving(window):
     """Die Suche nach gespeicherten Keys dauert, inzwischen wird einer gespeichert: Es bleibt bei „gespeichert“."""
     rig = window.rig
