@@ -18,7 +18,7 @@ import time
 import tkinter as tk
 from pathlib import Path
 
-from flow import context, file_mode, hard_exit, hotkey, pipeline, polish, shortcuts
+from flow import context, file_mode, hard_exit, hotkey, pipeline, polish, providers, shortcuts
 from flow.config import history_is_off, load_config, save_settings, settings_problem
 from flow.history import UNPASTED, History
 from flow.hotkey import HotkeyManager
@@ -256,7 +256,8 @@ class App:
             return f"Fehler beim Einfügen – Text gesichert, {RETRY_HINT}", "error", 6000
         self.history.done(entry)
         if result.hint:
-            return f"Eingefügt – {result.hint}", "ok", 5000 if polish.NO_KEY in result.hint else 2500
+            to_do = polish.NO_KEY in result.hint or providers.NO_CONSENT in result.hint
+            return f"Eingefügt – {result.hint}", "ok", 5000 if to_do else 2500
         return "Eingefügt", "ok", 1000
 
     def _recover(self, entry, cfg):

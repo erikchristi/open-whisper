@@ -461,3 +461,59 @@ def test_loading_error_and_retry(stage):
     box.show(MODELS, action="Liste neu laden")
     stage.key("End", "Down", "Return")
     assert stage.opened == [1, 2, 2] and stage.chosen == []
+
+
+# ---- Knopf zum Ein- und Ausschalten ----
+
+@on_desk
+def test_toggle_by_click_and_key(stage):
+    """Ein Klick oder die Leertaste schaltet um, Tab erreicht den Knopf, und an sieht anders aus als aus."""
+    from flow.select_box import ToggleButton
+
+    stage.make(editable=True)
+    states = []
+    button = ToggleButton(stage.win, "Nur kostenlose", lambda: states.append(button.on))
+    button.place(x=50, y=5)
+    stage.pause(0.1)
+    looks = [len(button._face.find_all())]
+    stage.click(button._face)
+    looks.append(len(button._face.find_all()))
+    assert states == [True] and looks[1] > looks[0], "Das Häkchen fehlt"
+    stage.click(button._face)
+    assert states == [True, False]
+
+    stage.box._entry.focus_set()
+    stage.pause(0.05)
+    for _step in range(10):
+        if stage.root.focus_get() is button._face:
+            break
+        stage.root.focus_get().tk_focusNext().focus_set()
+        stage.pause(0.02)
+    stage.key("space", "Return")
+    assert states == [True, False, True, False]
+
+
+@on_desk
+def test_toggle_may_open_the_list(stage):
+    """Der Klick, der die Liste öffnet, darf sie nicht gleich wieder schließen."""
+    from flow.select_box import ToggleButton
+
+    box = stage.make(editable=True)
+    button = ToggleButton(stage.win, "Nur kostenlose", lambda: button.on and box.open())
+    button.place(x=50, y=5)
+    stage.pause(0.1)
+    stage.click(button._face)
+    stage.pause(0.2)
+    assert box.is_open and stage.root.focus_get() is box._entry
+    stage.click(button._face)
+    stage.pause(0.2)
+    assert not box.is_open and not button.on
+
+
+@on_desk
+def test_extra_text_behind_an_entry(stage):
+    box = stage.make()
+    box.show(MODELS[:3], MODELS[0], extras={MODELS[0]: "kostenlos", MODELS[1]: "kostenlos"})
+    stage.click_arrow()
+    texts = [box._list.itemcget(i, "text") for i in box._list.find_all() if box._list.type(i) == "text"]
+    assert "empfohlen, kostenlos" in texts and texts.count("kostenlos") == 1

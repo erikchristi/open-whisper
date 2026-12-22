@@ -170,8 +170,11 @@ Danach mit Read ansehen und zeigen, in `C:\Temp\ow-verify\out`: `einstellungen_*
 `einstellungen_aufnahmen_rueckfrage.png` (je drei Knöpfe neben dem Text),
 `einstellungen_rueckfrage.png`, `einstellungen_datei_unlesbar.png` und je
 Bereich `einstellungen_150_*.png` (Bildschirm mit 150 %). Dazu die Auswahllisten, `einstellungen_liste_*.png` und
-`einstellungen_150_liste_*.png`: bündig am Feld, eine Umrandung um beides, nichts scheint durch. Auf abgeschnittenen Text,
-Kontrast und Abstände achten.
+`einstellungen_150_liste_*.png`: bündig am Feld, eine Umrandung um beides, nichts scheint durch. Zu OpenRouter
+`einstellungen_openrouter*.png` und `einstellungen_150_openrouter*.png`: der Hinweis vor der ersten Nutzung, der Satz
+unter dem Anbieter, die lange Liste ganz und gefiltert. Dazu `einstellungen_kostenlos_*.png` und
+`einstellungen_150_kostenlos_*.png`: der Knopf „Nur kostenlose“ an und aus, mit Liste und Hinweisen. Auf
+abgeschnittenen Text, Kontrast und Abstände achten.
 
 ## Geändert -> ausführen
 

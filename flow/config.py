@@ -45,7 +45,8 @@ DEFAULTS = {
     # Text
     "polish": True,
     "polish_timeout_seconds": 20,  # danach gilt der Rohtext
-    "provider": "mistral",         # "mistral" | "openai" | "groq" | "google" | "deepseek" | "custom"
+    "provider": "mistral",         # "mistral" | "openai" | "groq" | "google" | "deepseek" | "openrouter" | "custom"
+    "openrouter_accepted": False,  # True: Der Nutzer hat bestätigt, wohin sein Text dort geht; sonst geht nichts hin
     "models": {},                  # {Anbieter: Modell}; fehlt einer, gilt die Vorgabe von flow.providers
     "provider_urls": {},           # {Anbieter: Basis-Adresse}; fehlt einer, gilt die übliche Adresse
     "dictionary": [],              # [{"write": "Logikfusion", "heard": ["logik fusion"]}]

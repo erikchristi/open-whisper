@@ -32,7 +32,7 @@ def server_and_key(provider, cfg):
     darf nie an eine Adresse gehen, zu der er nicht gehört.
 
     Ergebnis: (cfg, Key oder None). Gilt inzwischen eine andere Adresse, steht sie in der gelieferten Kopie,
-    zusammen mit den Modellen dazu. Der Key steht nie darin.
+    zusammen mit den Modellen dazu. Auch die Zustimmung zu OpenRouter ist die von jetzt. Der Key steht nie darin.
 
     Das Einstellungsfenster löscht bei einer neuen Adresse erst den alten Key, speichert dann die Adresse und
     zuletzt den neuen Key. Ist die Adresse vor und nach dem Lesen des Keys dieselbe, gehört er also zu ihr.
@@ -40,6 +40,7 @@ def server_and_key(provider, cfg):
     for _attempt in range(5):
         now = load_config()
         key = get_key(provider)
+        cfg = {**cfg, "openrouter_accepted": now["openrouter_accepted"]}
         if _address(provider, load_config()) == _address(provider, now):
             if _address(provider, now) != _address(provider, cfg):
                 cfg = {**cfg, **{name: now[name] for name in ("provider_urls", "models", "asr_model")}}

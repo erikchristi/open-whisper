@@ -2,7 +2,8 @@
 
 Alles hier läuft im Tk-Hauptthread, dem auch das Diktieren gehört. Deshalb gilt: Netz, Key-Ablage
 und Gerätesuche laufen über _background() in einem eigenen Thread, und es gibt keine modalen
-Dialoge. Rückfragen stehen in der Fußzeile, die App arbeitet dabei weiter.
+Dialoge. Rückfragen stehen in der Fußzeile, der Hinweis zu OpenRouter liegt als Karte über den
+Feldern. Die App arbeitet dabei weiter.
 
 Das Fenster wird beim Schließen nur versteckt und beim Öffnen neu befüllt. customtkinter lässt
 nach dem Zerstören eines Fensters Zeitgeber zurück, die dann ins Leere laufen.
@@ -17,6 +18,7 @@ Regeln für API-Keys:
 """
 
 import copy
+import ctypes
 import datetime
 import logging
 import threading
@@ -27,12 +29,12 @@ from urllib.parse import urlsplit
 import customtkinter as ctk
 
 from flow import hotkey, providers, secrets
-from flow.config import history_is_off, load_config, repairable, save_settings, settings_problem
+from flow.config import DEFAULTS, history_is_off, load_config, repairable, save_settings, settings_problem
 from flow.history import UNPASTED, UNRECOGNIZED
 from flow.injector import copy_text
 from flow.overlay import COLORS
 from flow.recorder import input_devices
-from flow.select_box import BG, EDGE, ERROR, FIELD, HOVER, MUTED, OK, SURFACE, TEXT, SelectBox
+from flow.select_box import BG, EDGE, ERROR, FIELD, HOVER, MUTED, OK, SURFACE, TEXT, SelectBox, ToggleButton
 
 log = logging.getLogger(__name__)
 
@@ -44,10 +46,12 @@ FOOTER_WIDTH = WIDTH - NAV_WIDTH - 2 * MARGIN
 ICON = Path(__file__).resolve().parent.parent / "open-whisper.ico"
 
 STANDARD_MIC = "Standard (von Windows)"
+SPOKEN = "Treffen wir uns um zwei, äh nein, um drei?"  # Beispiel: Ergebnis der Erkennung, Anfang der Glättung
 CAPTURE_MS = 8000  # so lange wartet "Taste drücken"
 SHIFT, CONTROL, ALT = 0x1, 0x4, 0x20000  # event.state
 MODIFIER_KEYS = ("Shift", "Control", "Alt", "Win", "Caps_Lock", "Num_Lock", "ISO_Level3")
 LOCAL_URL = providers.PROVIDERS["custom"].url
+ENTER, VK_RETURN = ("Return", "KP_Enter"), 0x0D
 
 
 # Optionen, die man im Fenster sieht und die es deshalb ersetzen darf, wenn sie unbrauchbar sind
@@ -63,6 +67,7 @@ class _Connection:
         self.url = tk.StringVar(master)
         self.model = tk.StringVar(master)
         self.models = []                 # vom Anbieter geladene Modell-Liste
+        self.free = set()                # davon die kostenlosen
         self.key_saved = None            # True | False | None (noch unbekannt)
 
     def new_key(self):
@@ -99,6 +104,9 @@ class SettingsWindow:
         self._capture_job = None
         self._key_seen = False
         self._loading = False
+        self._accepted = False      # Hinweis zu OpenRouter bestätigt, gespeichert oder gerade eben
+        self._shown_provider = None
+        self._asked_for = None      # Anbieter, um den es im offenen Hinweis geht
 
         ctk.set_appearance_mode("dark")
         self.win = ctk.CTkToplevel(root, fg_color=BG)
@@ -177,7 +185,11 @@ class SettingsWindow:
             self._end_capture()
         elif self._question:
             self._question()
-        elif self._get_state() != "recording":
+        elif self._get_state() == "recording":
+            pass
+        elif self.notice.is_open:
+            self._decline()
+        else:
             self.close()
         return "break"
 
@@ -212,8 +224,9 @@ class SettingsWindow:
         self._connections = {name: _Connection(self.win) for name in providers.PROVIDERS}
         for connection in self._connections.values():
             connection.key.trace_add("write", lambda *_: (self._forget_request(), self._show_keys()))
-            connection.url.trace_add("write", lambda *_, c=connection: (c.models.clear(), self._forget_request()))
-            connection.model.trace_add("write", lambda *_: self._forget_test())
+            connection.url.trace_add("write", lambda *_, c=connection: (
+                c.models.clear(), self._forget_request(), self._show_provider_note()))
+            connection.model.trace_add("write", lambda *_: (self._forget_test(), self._show_model_note()))
         self._asr.trace_add("write", lambda *_: self._show_keys())
 
     @property
@@ -225,6 +238,8 @@ class SettingsWindow:
         self._session += 1
         self._loading = True
         cfg = self._base = load_config()
+        self._accepted = cfg["openrouter_accepted"]
+        self.notice.close()
         for connection in self._connections.values():
             connection.key.set("")
             connection.key_saved = None
@@ -232,6 +247,8 @@ class SettingsWindow:
         self._mics = {STANDARD_MIC: None}
         for variable, shown in self._fields(cfg):
             variable.set(shown)
+        self.free_button.set(providers.sounds_free(
+            _text(cfg["models"], "openrouter") or providers.PROVIDERS["openrouter"].model))
         self._loading = False
         self.dictionary.load(cfg["dictionary"])
         self.snippets.load(cfg["snippets"])
@@ -280,7 +297,7 @@ class SettingsWindow:
     def _entered(self):
         """Alles, was gerade im Fenster steht, zum Vergleichen."""
         return ([variable.get() for variable, _shown in self._fields(self._base)],
-                self.dictionary.snapshot(), self.snippets.snapshot(), self._new_keys())
+                self.dictionary.snapshot(), self.snippets.snapshot(), self._new_keys(), self._accepted)
 
     def _unsent(self):
         """Steht im Fenster etwas, das beim laufenden Speichern nicht dabei ist?"""
@@ -289,7 +306,7 @@ class SettingsWindow:
     def _settle(self):
         """Nach dem Speichern: Felder, die seitdem niemand angefasst hat, zeigen den Stand der Datei. Sonst
         drehte das nächste Speichern zurück, was von anderer Seite dazukam."""
-        sent, dictionary, snippets, _keys = self._sent
+        sent, dictionary, snippets, *_rest = self._sent
         self._base = load_config()
         for (variable, shown), before in zip(self._fields(self._base), sent, strict=True):
             if variable.get() == before:
@@ -345,6 +362,8 @@ class SettingsWindow:
             new["asr"] = self._asr.get()
         if self._provider_label.get() != self._labels.get(base["provider"]):
             new["provider"] = self._provider
+        if self._accepted and self._uses_openrouter:
+            new["openrouter_accepted"] = True
         models = dict(cfg["models"])
         for name, connection in self._connections.items():
             model = connection.model.get().strip()
@@ -507,15 +526,60 @@ class SettingsWindow:
 
     def _set_saving(self, saving):
         self.saving, self._sent = saving, None
-        self.save_button.configure(state="disabled" if saving else "normal")
+        self._show_save_button()
         if saving:
             self._say("Speichere …", MUTED)
+
+    def _show_save_button(self):
+        waits = self.notice.is_open
+        self.save_button.configure(state="disabled" if self.saving or waits else "normal", fg_color=HOVER if waits else OK,
+                                   text_color_disabled="#777a85" if waits else "#3c5a4a")
 
     def _go_on(self):
         """Holt das Schließen nach, das während des Speicherns warten musste."""
         then, self._leave_next = self._leave_next, None
         if then:
             self.leave(then)
+
+    # ---- Hinweis zu OpenRouter ----
+
+    def _provider_picked(self, _label=None):
+        """Auswahl in der Liste. OpenRouter gilt erst nach "Verstanden": Bis dahin steht im Fenster weiter der
+        vorige Anbieter, also geht nichts hinaus und wird nichts gespeichert."""
+        if self._needs_consent():
+            self._provider_label.set(self._labels[self._shown_provider])
+        else:
+            self._show_provider()
+
+    @property
+    def _uses_openrouter(self):
+        """Mit dem Anbieter und der Adresse, die gerade im Fenster stehen."""
+        return providers.uses_openrouter(self._provider, {"provider_urls": self._urls(self._base)})
+
+    def _needs_consent(self):
+        """Öffnet den Hinweis, wenn der Text an OpenRouter ginge und das noch nicht bestätigt ist."""
+        if self._accepted or not self._uses_openrouter:
+            return False
+        self._asked_for = self._provider
+        self.notice.open()
+        return True
+
+    def _accept(self):
+        self._accepted = True
+        self.notice.close()
+        self._provider_label.set(self._labels[self._asked_for])
+        self._show_provider()
+        self._say("Zum Übernehmen speichern.", MUTED)
+
+    def _decline(self):
+        self.notice.close()
+        if self._uses_openrouter:  # stand schon so in der Datei, oder die Adresse ist neu eingetippt
+            cfg = {"provider_urls": self._urls(self._base)}
+            names = (self._base["provider"], DEFAULTS["provider"], *providers.PROVIDERS)
+            other = next(name for name in names if name in self._labels and not providers.uses_openrouter(name, cfg))
+            self._provider_label.set(self._labels[other])
+            self._show_provider()
+            self._say(f"Hier steht jetzt {self._provider_label.get()}. Das gilt erst, wenn du speicherst.", WARN)
 
     # ---- API-Keys und Verbindung ----
 
@@ -555,7 +619,7 @@ class SettingsWindow:
         """job(Anbieter, cfg, key) im Hintergrund mit dem, was im Fenster steht, danach done(Ergebnis, Zusatz).
         Der Zusatz gehört hinter die Meldung. Das Ergebnis ist None, wenn etwas Unerwartetes schiefging."""
         name, cfg = self._provider, load_config()
-        new = {**cfg, "provider_urls": self._urls(cfg)}
+        new = {**cfg, "provider_urls": self._urls(cfg), "openrouter_accepted": self._accepted}
         typed = self._connections[name].new_key()
 
         def ask():
@@ -570,6 +634,8 @@ class SettingsWindow:
         self._background(ask, lambda answer: done(*(answer or (None, ""))))
 
     def _test_connection(self):
+        if self._needs_consent():
+            return
         model = self._connections[self._provider].model.get().strip()
         if self._provider == "custom" and not model:
             self.connection_note.configure(text="Trag zuerst den Namen des Modells ein.", text_color=ERROR)
@@ -590,6 +656,8 @@ class SettingsWindow:
     def _models_wanted(self):
         """Die Modell-Liste klappt auf, durch einen Klick oder weil der Nutzer ins Feld tippt. Ist noch keine da,
         wird sie jetzt geladen, vorher nie."""
+        if self._needs_consent():
+            return
         connection = self._connections[self._provider]
         if connection.models or self._listing_runs:
             return
@@ -597,6 +665,23 @@ class SettingsWindow:
             self._show_models("Mit einem API-Key steht hier die Liste der Modelle.")
         else:
             self._load_models()
+
+    def _free_switched(self):
+        """Knopf "Nur kostenlose". Er ändert nur, was die Liste zeigt, nie das gewählte Modell."""
+        if self.free_button.on and self._needs_consent():
+            self.free_button.set(False)
+            return
+        was_open = self.model_box.is_open
+        self._show_model_note()
+        self._show_models(runs=self._listing_runs, note="Lade Modelle …" if self._listing_runs else "")
+        if self.free_button.on:
+            self.model_box.open()
+        if was_open:
+            self._models_wanted()  # das meldet eine offene Liste nicht noch einmal
+
+    def _is_free(self, model):
+        connection = self._connections["openrouter"]
+        return model in connection.free if model in connection.models else providers.sounds_free(model)
 
     def _load_models(self):
         connection = self._connections[self._provider]
@@ -606,15 +691,16 @@ class SettingsWindow:
 
         def job(name, cfg, key):
             try:
-                return providers.list_models(name, cfg, key)
+                return providers.find_models(name, cfg, key)
             except providers.ProviderError as exc:
                 return str(exc)
 
         def done(result, extra):
             if listing != self._listing:
                 return
-            if isinstance(result, list):
-                connection.models = result
+            if isinstance(result, dict):
+                connection.models, connection.free = list(result), {model for model in result if result[model]}
+                self._show_model_note()
                 self._show_models(extra.removeprefix(". ") if result else "Keine Modelle gefunden" + extra)
             else:
                 self._show_models((result or "Fehler, Details in app.log") + extra, error=True)
@@ -630,8 +716,15 @@ class SettingsWindow:
         default = providers.PROVIDERS[name].model
         loaded = self._connections[name].models
         models = loaded or [default] * bool(default)
+        free = {model: "kostenlos" for model in models if self._is_free(model)} if name == "openrouter" else {}
+        if name == "openrouter" and self.free_button.on:
+            models = list(free)
+            if loaded and not free:
+                note = note or "Keine kostenlosen Modelle gefunden."
+        if loaded and not note and not providers.PROVIDERS[name].list_checks_key:
+            note = "Ob der Key stimmt, zeigt erst „Verbindung testen“."
         action = "" if runs else "Liste neu laden" if loaded else "Noch einmal versuchen" if error else ""
-        self.model_box.show(models, default if default in models else "", note, error, action)
+        self.model_box.show(models, default if default in models else "", note, error, action, free)
 
     def _close_lists(self):
         for box in (self.provider_box, self.model_box, self.mic_box):
@@ -655,6 +748,11 @@ class SettingsWindow:
         self._capture_job = self.win.after(CAPTURE_MS, self._end_capture)
 
     def _key_pressed(self, event):
+        if self.notice.is_open:
+            free = not self.notice.enter_held and not self._question and self._get_state() != "recording"
+            if event.keysym in ENTER and free:
+                self._accept()
+            return "break"  # auch Tab: Die Felder dahinter sind nicht dran
         if not self._captured:
             return None
         if self._key_seen or event.keysym.startswith(MODIFIER_KEYS):
@@ -669,7 +767,9 @@ class SettingsWindow:
         self._say("Übernommen. Zum Anwenden speichern.", MUTED)
         return "break"
 
-    def _key_released(self, _event):
+    def _key_released(self, event):
+        if event.keysym in ENTER:
+            self.notice.enter_held = False
         if self._key_seen:
             self._end_capture()
 
@@ -791,6 +891,7 @@ class SettingsWindow:
             fill="x", padx=21, pady=(24, 14))
 
         self._build_footer()
+        self.notice = _Notice(self)
         self._pages, self._nav = {}, {}
         for name, label, build in (
                 ("erkennung", "Erkennung", self._build_recognition), ("glaettung", "Glättung", self._build_polish),
@@ -818,9 +919,16 @@ class SettingsWindow:
                 page.grid(row=0, column=1, sticky="nsew", padx=MARGIN, pady=(22, 8))
             else:
                 page.grid_forget()
+        self.notice.close()  # die Fußzeile kann hierher schicken, dann muss die Seite zu sehen sein
+        self._check_provider()
+
+    def _check_provider(self):
+        """Steht OpenRouter ohne Zustimmung in der Datei, kommt der Hinweis, sobald man bei "Glättung" ist."""
+        if self.page == "glaettung":
+            self._needs_consent()
 
     def _build_footer(self):
-        footer = ctk.CTkFrame(self.win, fg_color=BG, corner_radius=0)
+        footer = self.footer = ctk.CTkFrame(self.win, fg_color=BG, corner_radius=0)
         footer.grid(row=1, column=1, sticky="ew", padx=MARGIN, pady=(8, 20))
         footer.grid_columnconfigure(0, weight=1)
         tk.Frame(footer, height=1, bg=HOVER).grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 14))
@@ -833,6 +941,9 @@ class SettingsWindow:
         self._fit_status([self.save_button])
 
     def _build_recognition(self, page):
+        self._note(page, "Macht aus deiner Stimme Text, möglichst so, wie du es gesagt hast. „Äh“ und Versprecher bleiben "
+                         "meist stehen, die räumt erst die Glättung auf.").pack(anchor="w", pady=(0, 8))
+        self._example(page, "Du sagst:", "treffen wir uns um zwei äh nein um drei", SPOKEN)
         for value, label, text in (
                 ("local", "Auf diesem Rechner", "Die Tonaufnahme bleibt hier. Kostenlos, geht auch ohne Internet."),
                 ("mistral", "Mistral (Cloud)", "Deine Tonaufnahme geht über das Internet an Mistral. Das kostet laut "
@@ -848,13 +959,16 @@ class SettingsWindow:
 
     def _build_polish(self, page):
         self._switch(page, "Text glätten", self._polish).pack(anchor="w")
-        self._note(page, "Setzt Satzzeichen und streicht „äh“ und Versprecher. Dafür geht der erkannte Text an den "
-                         "Anbieter, die Tonaufnahme nicht. Ohne Key wird der Text ungeglättet eingefügt.").pack(
-            anchor="w", pady=(4, 14))
+        self._note(page, "Räumt den erkannten Text auf: setzt Satzzeichen und streicht „äh“ und Versprecher. Dafür geht der "
+                         "Text an den Anbieter, die Tonaufnahme nicht. Ohne Key wird er ungeglättet eingefügt.").pack(
+            anchor="w", pady=(4, 8))
+        self._example(page, "Erkannt:", SPOKEN, "Treffen wir uns um drei?")
         self._label(page, "Anbieter")
         self.provider_box = SelectBox(page, self._provider_label, self._labels.values(), width=280,
-                                      command=lambda _label: self._show_provider())
+                                      command=self._provider_picked)
         self.provider_box.pack(anchor="w", pady=(0, 12))
+        self.provider_note = self._note(page, "Dein Text geht an OpenRouter und von dort an den Betreiber des Modells. "
+                                              "Je nach Betreiber kann er dort gespeichert oder zum Training genutzt werden.")
         self._url_box = ctk.CTkFrame(page, fg_color="transparent")
         self._label(self._url_box, "Basis-Adresse")
         self.url_entry = self._entry(self._url_box)
@@ -864,9 +978,15 @@ class SettingsWindow:
         self._polish_key = _KeyField(self, page, "API-Key", "mistral")
         self._after_url = self._polish_key.frame
         self._label(page, "Modell", pady=(12, 4))
-        self.model_box = SelectBox(page, self._connections["mistral"].model, editable=True,
+        row = ctk.CTkFrame(page, fg_color="transparent")
+        row.pack(fill="x")
+        row.grid_columnconfigure(0, weight=1)
+        self.free_button = ToggleButton(row, "Nur kostenlose", self._free_switched)
+        self.model_box = SelectBox(row, self._connections["mistral"].model, editable=True,
                                    on_open=self._models_wanted, on_action=self._load_models)
-        self.model_box.pack(fill="x")
+        self.model_box.grid(row=0, column=0, sticky="ew")
+        self.paid_note = self._note(page, "Gewählt ist noch ein kostenpflichtiges Modell.")
+        self.paid_note.configure(text_color=WARN)
         self.model_note = self._note(page, "")
         self.model_note.pack(anchor="w", pady=(2, 12))
         row = ctk.CTkFrame(page, fg_color="transparent")
@@ -945,15 +1065,18 @@ class SettingsWindow:
 
     def _show_provider(self):
         """Stellt den Bereich Glättung auf den gewählten Anbieter um."""
-        name = self._provider
+        name = self._shown_provider = self._provider
         connection, own = self._connections[name], _text(self._base["provider_urls"], name)
         self._polish_key.set_provider(name)
         self.model_box.set_variable(connection.model)
         default = providers.PROVIDERS[name].model
         self.model_box.set_hint(f"Vorgabe: {default}" if default else "Name des Modells")
         self._forget_request()
-        self.model_note.configure(text=f"Leer lassen für die Vorgabe {default}." if default else
-                                  "Name des Modells auf deinem Server, zum Beispiel aus „ollama list“.")
+        if name == "openrouter":
+            self.free_button.grid(row=0, column=1, padx=(8, 0))
+        else:
+            self.free_button.grid_forget()
+        self._show_model_note()
         self.url_entry.configure(textvariable=connection.url)
         if name == "custom":
             text, color = f"OpenAI-kompatibler Server. Leer lassen für Ollama auf diesem Rechner: {LOCAL_URL}", MUTED
@@ -964,7 +1087,41 @@ class SettingsWindow:
             self._url_box.pack(fill="x", before=self._after_url)
         else:
             self._url_box.pack_forget()
+        self._show_provider_note()
         self._show_keys()
+        self._check_provider()
+
+    def _show_model_note(self):
+        """Was unter dem Modell steht: die Vorgabe oder was bei kostenlosen Modellen gilt."""
+        if self._loading:
+            return
+        name = self._provider
+        connection, default = self._connections[name], providers.PROVIDERS[name].model
+        chosen, only_free = connection.model.get().strip() or default, name == "openrouter" and self.free_button.on
+        free = name == "openrouter" and self._is_free(chosen)
+        if only_free or free:
+            text = ("Kostenlose Modelle: Der Betreiber darf deinen Text in der Regel zum Training nutzen. Das musst du im "
+                    "OpenRouter-Konto unter Datenschutz erlauben. Ohne gekauftes Guthaben gehen 50 Anfragen am Tag.")
+        elif default:
+            text = f"Leer lassen für die Vorgabe {default}."
+        else:
+            text = "Name des Modells auf deinem Server, zum Beispiel aus „ollama list“."
+        self.model_note.configure(text=text)
+        # Halb Getipptes ist noch kein Modell, dazu lässt sich nichts sagen
+        if only_free and not free and (chosen == default or chosen in connection.models or not connection.models):
+            self.paid_note.pack(anchor="w", pady=(2, 0), before=self.model_note)
+        else:
+            self.paid_note.pack_forget()
+
+    def _show_provider_note(self):
+        if self._loading:
+            return
+        shown = self._uses_openrouter
+        self.provider_box.pack_configure(pady=(0, 4 if shown else 12))
+        if shown:
+            self.provider_note.pack(anchor="w", pady=(0, 12), after=self.provider_box)
+        else:
+            self.provider_note.pack_forget()
 
     def _show_keys(self):
         if self._loading:
@@ -991,6 +1148,13 @@ class SettingsWindow:
     def _note(self, master, text, width=640):
         return ctk.CTkLabel(master, text=text, font=self._small, text_color=MUTED, anchor="w", justify="left",
                             wraplength=width, height=20)
+
+    def _example(self, master, label, before, after):
+        """Eine Zeile Beispiel: was hineingeht und was herauskommt."""
+        box = ctk.CTkFrame(master, fg_color=SURFACE, corner_radius=8)
+        box.pack(anchor="w", pady=(0, 14))
+        for text, color, gap in ((label, MUTED, (12, 6)), (before, TEXT, 0), ("→", OK, 8), (after, TEXT, (0, 12))):
+            ctk.CTkLabel(box, text=text, font=self._small, text_color=color, height=20).pack(side="left", padx=gap, pady=6)
 
     def _button(self, master, text, command, primary=False, width=0):
         colors = {"fg_color": HOVER, "hover_color": EDGE, "text_color": TEXT, "text_color_disabled": "#777a85"}
@@ -1036,6 +1200,61 @@ class SettingsWindow:
         ctk.ScalingTracker.add_widget(scaled, box)
         scaled(ctk.ScalingTracker.get_widget_scaling(box), None)
         return frame, box
+
+
+def _enter_is_down():
+    return bool(ctypes.windll.user32.GetKeyState(VK_RETURN) & 0x8000)
+
+
+class _Notice:
+    """Karte über dem Inhalt des Fensters: wohin der Text bei OpenRouter geht. Nur gezeichnet, ohne grab: Hotkeys,
+    Pille und Aufnahme laufen weiter. Die Fußzeile bleibt frei für Meldungen und die Rückfrage beim Schließen.
+    Tasten bekommt sie über SettingsWindow, egal welches Teil des Fensters gerade den Fokus hat."""
+
+    def __init__(self, window):
+        self._window = window
+        self.is_open = False
+        self.enter_held = False  # Enter ist noch unten, weil man damit in der Liste gewählt hat
+        self._focus = None
+        self.cover = ctk.CTkFrame(window.win, fg_color=BG, corner_radius=0)
+        card = ctk.CTkFrame(self.cover, fg_color=SURFACE, border_color=EDGE, border_width=1, corner_radius=12)
+        card.place(relx=0.5, rely=0.44, anchor="center")
+        ctk.CTkLabel(card, text="Bevor du OpenRouter nutzt", font=window._title, text_color=TEXT, anchor="w").pack(
+            fill="x", padx=28, pady=(24, 12))
+        for text in ("Dein diktierter Text und die Schreibweisen aus deinem Wörterbuch gehen an OpenRouter und von dort an "
+                     "den Betreiber des Modells, das du wählst. Je nach Betreiber kann beides dort gespeichert oder zum "
+                     "Training genutzt werden.",
+                     "Die Tonaufnahme geht nicht dorthin.",
+                     "In den Datenschutz-Einstellungen deines OpenRouter-Kontos kannst du das einschränken."):
+            ctk.CTkLabel(card, text=text, font=window._font, text_color=TEXT, anchor="w", justify="left",
+                         wraplength=480).pack(fill="x", padx=28, pady=(0, 10))
+        row = ctk.CTkFrame(card, fg_color="transparent")
+        row.pack(fill="x", padx=28, pady=(12, 24))
+        self.buttons = [window._button(row, "Verstanden", window._accept, primary=True),
+                        window._button(row, "Abbrechen", window._decline)]
+        for button in self.buttons:
+            button.pack(side="right", padx=(8, 0))
+
+    def open(self):
+        if self.is_open:
+            return
+        window = self._window
+        window._end_capture()
+        window._close_lists()
+        self.is_open, self.enter_held = True, _enter_is_down()
+        self._focus = window.win.focus_lastfor()
+        self.cover.place(x=0, y=0, relwidth=1, relheight=1)
+        self.cover.lift()
+        window.footer.lift()
+        self.cover.focus_set()
+        window._show_save_button()
+
+    def close(self):
+        if self.is_open:
+            self.is_open = False
+            self.cover.place_forget()
+            self._focus.focus_set()
+            self._window._show_save_button()
 
 
 class _KeyField:

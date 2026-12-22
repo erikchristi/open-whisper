@@ -4,10 +4,12 @@ Für das Einstellungsfenster (alle blockieren, also im Hintergrund-Thread aufruf
 
     PROVIDERS                                    {Anbieter: Provider}, in Anzeigereihenfolge
     list_models(provider, cfg, key=None)         -> [Modell, ...], sonst ProviderError
+    find_models(provider, cfg, key=None)         -> {Modell: kostenlos?}, sonst ProviderError
     test_connection(provider, model, cfg, key=None) -> (geklappt, Meldung für den Nutzer)
 
 Regeln für den Key: Er steht nur im Authorization-Kopf der einen Anfrage. Weiterleitungen werden
-nicht verfolgt, und ohne https geht nichts hinaus außer an Rechner im eigenen Netz. Fehler
+nicht verfolgt, und ohne https geht nichts hinaus außer an Rechner im eigenen Netz. An OpenRouter geht
+gar nichts, solange cfg["openrouter_accepted"] nicht True ist, denn von dort geht der Text weiter. Fehler
 melden wir nur mit festen eigenen Texten, denn die der Bibliotheken und Anbieter können den Key
 enthalten.
 """
@@ -29,6 +31,7 @@ from urllib.parse import urlsplit
 from flow import secrets
 
 MAX_REPLY = 4_000_000  # Byte; mehr liefert kein redlicher Anbieter
+NO_CONSENT = "OpenRouter erst in den Einstellungen bestätigen"
 
 
 class Provider(NamedTuple):
@@ -37,6 +40,9 @@ class Provider(NamedTuple):
     model: str           # Vorgabe für die Glättung; leer = muss der Nutzer eintragen
     extras: dict         # Besonderheiten der Anfrage, vor allem: nicht lange nachdenken
     max_tokens: str = "max_tokens"  # so heißt dort die Obergrenze für die Antwort
+    problems: dict = {}  # {HTTP-Code: Meldung}, wo ein Code beim Glätten dort etwas Eigenes bedeutet
+    free_problems: dict = {}  # ebenso, bei kostenlosen Modellen zuerst; 429 gilt nur, wenn das Limit noch lange gilt
+    list_checks_key: bool = True  # False: Die Modell-Liste kommt auch mit falschem Key
 
 
 # Adressen, Modelle und Besonderheiten aus den Dokumentationen der Anbieter, Stand 21.12.2026
@@ -55,6 +61,17 @@ PROVIDERS = {
     # https://api-docs.deepseek.com/guides/thinking_mode/; denkt ohne Angabe auf Stufe "high"
     "deepseek": Provider("DeepSeek", "https://api.deepseek.com", "deepseek-flash",
                          {"temperature": 0, "thinking": {"type": "disabled"}}),
+    # https://openrouter.ai/docs/api/reference/overview; reicht den Text an den Betreiber des Modells weiter,
+    # davor warnt das Einstellungsfenster. 404 und 503 kommen auch, wenn das Konto des Nutzers Betreiber ausschließt
+    "openrouter": Provider("OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-6-luna",
+                           {"temperature": 0, "reasoning": {"effort": "none"}},
+                           problems={404: "Modell unbekannt oder im OpenRouter-Konto ausgeschlossen",
+                                     502: "Das Modell ist gerade gestört, versuch es später",
+                                     503: "Kein Betreiber frei oder im OpenRouter-Konto ausgeschlossen"},
+                           # https://openrouter.ai/docs/faq; 50 Anfragen am Tag, ab 10 gekauften Credits 1000
+                           free_problems={404: "Im OpenRouter-Konto nicht erlaubt oder nicht mehr verfügbar",
+                                          429: "Tageslimit für kostenlose Modelle erreicht"},
+                           list_checks_key=False),
     # Vorgabe ist Ollama auf diesem Rechner: https://docs.ollama.com/api/openai-compatibility
     "custom": Provider("Eigener Server", "http://127.0.0.1:11434/v1", "", {"temperature": 0}),
 }
@@ -77,13 +94,34 @@ def list_models(provider, cfg, key=None):
     nicht gespeicherten provider_urls. Scheitert es, kommt ProviderError mit einer Meldung für
     den Nutzer. Dauert höchstens etwa polish_timeout_seconds.
     """
+    return list(find_models(provider, cfg, key))
+
+
+def find_models(provider, cfg, key=None):
+    """Wie list_models(), dazu zu jedem Namen, ob das Modell laut Anbieter nichts kostet. Das sagt nur OpenRouter."""
     reply = _bounded(cfg, lambda deadline: _request(provider, cfg, _key(provider, key), "/models", None, deadline))
     found = reply.get("data")
     if not isinstance(found, list):
         raise ProviderError("Der Anbieter liefert keine Modell-Liste")
-    names = {m["id"].removeprefix("models/") for m in found  # Google stellt "models/" voran
-             if isinstance(m, dict) and isinstance(m.get("id"), str) and _can_chat(m)}
-    return sorted(names)
+    routed = provider == "openrouter"
+    models = {m["id"].removeprefix("models/"): routed and _costs_nothing(m) for m in found  # Google stellt "models/" voran
+              if isinstance(m, dict) and isinstance(m.get("id"), str) and _can_chat(m)
+              and (not routed or _is_plain_text_model(m))}
+    return dict(sorted(models.items()))
+
+
+def sounds_free(model):
+    """Kostenlos bei OpenRouter, nur am Namen erkannt, also ohne die Modell-Liste."""
+    return model.endswith(":free") or model == "openrouter/free"
+
+
+def _costs_nothing(model):
+    """OpenRouter nennt Preise als Text, manche Modelle kosten je Anfrage. Im Zweifel: nicht kostenlos."""
+    prices = model.get("pricing")
+    if not isinstance(prices, dict):
+        return False
+    prices = prices.get("prompt"), prices.get("completion"), prices.get("request", "0")
+    return all(isinstance(price, str) and re.fullmatch(r"0+(\.0*)?", price) for price in prices)
 
 
 def _can_chat(model):
@@ -91,6 +129,13 @@ def _can_chat(model):
         return False
     abilities = model.get("capabilities")  # sagt nur Mistral
     return not isinstance(abilities, dict) or bool(abilities.get("completion_chat", True))
+
+
+def _is_plain_text_model(model):
+    """OpenRouter: ohne Stapel-Varianten, Aliase ("~firma/neuestes") und alles, was auch Bild oder Ton ausgibt."""
+    details = model.get("architecture")
+    output = details.get("output_modalities") if isinstance(details, dict) else None
+    return not model["id"].startswith("~") and not model["id"].endswith(":batch") and output in (None, ["text"])
 
 
 def test_connection(provider, model, cfg, key=None):
@@ -231,9 +276,26 @@ def base_url(provider, cfg):
     return url.rstrip("/")
 
 
+def uses_openrouter(provider, cfg):
+    """Geht die Anfrage an OpenRouter? Auch dann, wenn dessen Adresse bei einem anderen Anbieter eingetragen ist."""
+    if provider == "openrouter":
+        return True
+    try:
+        host = urlsplit(base_url(provider, cfg)).hostname.rstrip(".")
+    except ProviderError:
+        return False
+    return host == "openrouter.ai" or host.endswith(".openrouter.ai")
+
+
 def _request(provider, cfg, key, path, body, deadline):
     """Schickt body (None = GET) und liefert die JSON-Antwort. Jeder Fehler wird ein ProviderError."""
     url = base_url(provider, cfg) + path
+    if uses_openrouter(provider, cfg) and cfg["openrouter_accepted"] is not True:
+        raise ProviderError(NO_CONSENT)
+    known = {}
+    if body is not None:
+        template = _template(provider)
+        known = {**template.problems, **(template.free_problems if sounds_free(body["model"]) else {})}
     if not key and provider != "custom":
         raise ProviderError("Kein API-Key")
     if key and not (key.isascii() and key.isprintable()):
@@ -250,9 +312,9 @@ def _request(provider, cfg, key, path, body, deadline):
         request = urllib.request.Request(url, data, headers)
         with opener.open(request, timeout=max(0.05, deadline - time.monotonic())) as response:
             reply = json.loads(_read(response, deadline))
-        problem = None if isinstance(reply, dict) else ProviderError("Unverständliche Antwort")
+        problem = _reply_problem(reply, known) if isinstance(reply, dict) else ProviderError("Unverständliche Antwort")
     except urllib.error.HTTPError as exc:
-        problem = _http_problem(exc, deadline)
+        problem = _http_problem(exc, deadline, known)
     except Exception as exc:
         problem = ProviderError(_network_problem(exc))
     if problem:  # erst hier auslösen, sonst hinge die ursprüngliche Exception (mit Key?) daran
@@ -291,16 +353,48 @@ UNKNOWN_MODEL = re.compile(r"model[^\n]{0,120}(not (found|exist|supported)|(does
                            r"|(invalid|unknown)[ _]model|model_not_found", re.IGNORECASE)
 # "exceeded your current quota" allein genügt nicht: So meldet Google auch zu viele Anfragen
 NO_CREDIT = re.compile(r"insufficient[ _](quota|balance|credit|funds)|credit balance|need a subscription", re.IGNORECASE)
+SHARED_LIMIT = "upstream_provider_shared_pool"  # Kontingent, das sich bei OpenRouter alle Nutzer teilen
+RESET_IN_TEXT = re.compile(r'"X-RateLimit-Reset"\s*:\s*"?(\d{13})\b', re.IGNORECASE)
 RETRY_IN = re.compile(r"retry in (\d{1,5}(?:\.\d+)?) ?s", re.IGNORECASE)  # Google schreibt die Pause in den Text
 
 
-def _http_problem(error, deadline):
-    """Deutet die Fehlerantwort. Ihr Text wird nur durchsucht und nie weitergegeben."""
+def _http_problem(error, deadline, known=()):
     try:
         text = _read(error, deadline).decode("utf-8", "replace")
     except Exception:
         text = ""
-    code = error.code
+    return _problem(error.code, text, error.headers, known)
+
+
+def _reply_problem(reply, known):
+    """Fehler, der mit HTTP 200 kommt: oben in der Antwort oder an der Auswahl, dann vielleicht mit halbem Text."""
+    choices = reply.get("choices")
+    choice = choices[0] if isinstance(choices, list) and choices else None
+    error = reply.get("error") or (choice.get("error") if isinstance(choice, dict) else None)
+    if not error:
+        return None
+    try:
+        code = int(str(error["code"]))
+    except (KeyError, TypeError, ValueError):
+        code = 0
+    if not 400 <= code <= 599:
+        return ProviderError("Störung beim Anbieter")
+    return _problem(code, json.dumps(error), {}, known)
+
+
+def _limit_lasts(text, headers):
+    """Gilt das Limit noch länger, also nicht nur für diese Minute? OpenRouter nennt den Zeitpunkt, ab dem es weitergeht,
+    in Millisekunden seit 1970, als Kopfzeile oder in der Antwort."""
+    reset = re.fullmatch(r"(\d{13})", headers.get("X-RateLimit-Reset", "")) or RESET_IN_TEXT.search(text)
+    return bool(reset) and int(reset[1]) / 1000 - time.time() > 120
+
+
+def _problem(code, text, headers, known):
+    """Deutet eine Fehlerantwort. Ihr Text wird nur durchsucht und nie weitergegeben."""
+    if code == 429 and code in known and SHARED_LIMIT in text:
+        return ProviderError("Kostenloses Modell ist gerade überlastet")  # Warten hilft da selten
+    if code in known and (code != 429 or _limit_lasts(text, headers)):
+        return ProviderError(known[code])
     if code == 402 or NO_CREDIT.search(text):
         return ProviderError("Kein Guthaben oder Tarif beim Anbieter")
     if code == 401 or re.search(r"api[ _]key[ _](not valid|invalid)|invalid[ _]api[ _]key", text, re.IGNORECASE):
@@ -309,8 +403,10 @@ def _http_problem(error, deadline):
         return ProviderError("Modell unbekannt")
     if code == 404:
         return ProviderError("Adresse oder Modell nicht gefunden")
+    if code == 408:
+        return ProviderError("Zeitüberschreitung")
     if code == 429:
-        wait = re.fullmatch(r"(\d{1,5}(?:\.\d+)?)", error.headers.get("Retry-After", "")) or RETRY_IN.search(text)
+        wait = re.fullmatch(r"(\d{1,5}(?:\.\d+)?)", headers.get("Retry-After", "")) or RETRY_IN.search(text)
         return _Busy(float(wait[1]) if wait else 0)
     if code in (400, 422):
         return _Rejected("Anfrage abgelehnt, passt das Modell?")
