@@ -3,6 +3,7 @@
 import logging
 import re
 import threading
+import time
 
 import keyboard
 
@@ -47,20 +48,31 @@ def _main_key(hotkey):
     return re.split(r"[+,]", hotkey)[-1].strip()
 
 
+# Längste Pause zwischen zwei Wiederholungen einer gehaltenen Taste; die Anschlagverzögerung in Windows
+# reicht bis 2 s.
+REPEAT_GAP = 2.5
+
+
 class _Key:
     """Eine belegte Taste vom Druck bis zum Loslassen. Windows wiederholt den Druck, solange sie unten
-    ist; es zählt nur der erste. Er entscheidet auch, wer sie bekommt, die App oder das aktive Programm."""
+    ist; es zählt nur der erste. Er entscheidet auch, wer sie bekommt, die App oder das aktive Programm.
+
+    Das Loslassen kann ausbleiben, etwa am Sperrbildschirm. Ein Druck nach längerer Pause ist deshalb
+    ein neuer und keine Wiederholung."""
 
     def __init__(self, manager, press, release=lambda: None, wanted=lambda: True):
         self._manager, self._press, self._release, self._wanted = manager, press, release, wanted
         self.held = ""  # "" | "caught": gehört der App | "through": gehört dem aktiven Programm
+        self.last_down = 0.0
 
     def down(self, _event=None):
         """Wie bei allen Callbacks hier: True lässt das Ereignis zum aktiven Programm durch."""
         with self._manager.lock:
             if self not in self._manager.keys.values():  # eben abgemeldet
                 return True
-            if not self.held:
+            before, self.last_down = self.last_down, time.monotonic()
+            if not self.held or self.last_down - before > REPEAT_GAP:
+                self.held = ""  # zählt in _pressed_alone() mit
                 self.held = "caught" if not self._manager.paused and self._wanted() else "through"
                 if self.held == "caught":
                     self._press()
@@ -125,7 +137,9 @@ class HotkeyManager:
             failed = self.register()
             for name, key in self.keys.items():
                 if keyboard.is_pressed(_main_key(name)):
-                    key.held = before[name].held if name in before and before[name].held else "through"
+                    old = before.get(name)
+                    key.held = old.held if old and old.held else "through"
+                    key.last_down = old.last_down if old and old.held else time.monotonic()
             new_ptt = self.keys.get(ptt)
             if old_ptt and old_ptt.held == "caught" and not (ptt in before and new_ptt and new_ptt.held == "caught"):
                 self.on_ptt_up()  # ihr Loslassen kommt nicht mehr an, die Aufnahme hinge sonst fest

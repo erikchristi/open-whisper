@@ -4,6 +4,7 @@ direct_callback(), wie Windows sie dort abliefert. Was der Prüfstand nur nachbi
 import importlib
 import queue
 import sys
+import types
 
 import keyboard as kb  # beim Laden dieser Datei noch die echte, in den Tests steht sonst die Attrappe da
 import pytest
@@ -68,6 +69,13 @@ def keys(monkeypatch):
     clean()
 
 
+@pytest.fixture
+def clock(keys, monkeypatch):
+    clock = types.SimpleNamespace(now=1000.0)
+    monkeypatch.setattr(keys._module, "time", types.SimpleNamespace(monotonic=lambda: clock.now), raising=False)
+    return clock
+
+
 @pytest.mark.parametrize("toggle", ["f9", "ctrl+shift+d", "ctrl+f9", "shift+f9", "alt+f9"])
 def test_modifiers_are_never_held_back(keys, toggle):
     """Strg, Umschalt und Alt kommen immer sofort an, auch nach dem Rückwechsel auf F9."""
@@ -109,6 +117,22 @@ def test_held_toggle_switches_once(keys):
     assert keys.calls == ["umschalten"]
     keys.tap("f9")
     assert keys.calls == ["umschalten"] * 2
+
+
+@pytest.mark.parametrize("key, reported", [("f8", "ptt"), ("f9", "umschalten")])
+@pytest.mark.parametrize("new_registration", [False, True])
+def test_press_counts_after_missed_release(keys, clock, key, reported, new_registration):
+    """Am Sperrbildschirm geht das Loslassen verloren: Der nächste Druck zählt trotzdem sofort."""
+    keys.register()
+    keys.down(key)
+    clock.now += 2  # so lange kann Windows bis zur ersten Wiederholung brauchen
+    keys.down(key)
+    assert keys.calls.count(reported) == 1
+    clock.now += 60
+    if new_registration:
+        keys.manager.change("f8", "f9")
+    assert not keys.down(key)
+    assert keys.calls.count(reported) == 2
 
 
 @pytest.mark.parametrize("key, reported", [("f8", ["ptt"]), ("f9", ["umschalten"])])
