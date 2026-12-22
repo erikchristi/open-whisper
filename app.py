@@ -1,17 +1,24 @@
-"""Lokales Diktat – Wispr-Flow-artige Diktier-App, komplett offline.
+"""Open Whisper: Diktieren in jede Windows-Anwendung.
 
-F8 halten (Push-to-talk) oder F9 drücken (Toggle): Sprache aufnehmen, lokal mit
-Parakeet transkribieren, Text an der Cursorposition der aktiven App einfügen.
+F8 halten (Push-to-talk) oder F9 drücken (Toggle): Sprache aufnehmen, erkennen (lokal mit Parakeet
+oder auf Wunsch durch Mistral), auf Wunsch glätten und an der Cursorposition einfügen.
+
+    app.py                 die App im Tray
+    app.py --file x.wav    eine Datei erkennen, Text auf stdout
 """
 
+import argparse
+import contextlib
+import ctypes
 import logging
 import queue
 import socket
 import threading
+import time
 import tkinter as tk
 from pathlib import Path
 
-from flow import context, hard_exit, pipeline, shortcuts
+from flow import context, file_mode, hard_exit, hotkey, pipeline, polish, shortcuts
 from flow.config import load_config, save_settings, settings_problem
 from flow.history import UNPASTED, History
 from flow.hotkey import HotkeyManager
@@ -27,6 +34,7 @@ LOG_PATH = Path(__file__).resolve().parent / "app.log"
 MIN_SECONDS = 0.3  # kürzer gedrückt ist aus Versehen gedrückt
 RETRY_HINT = "im Tray „erneut versuchen“ wählen"
 SINGLE_INSTANCE_PORT = 48653
+QUIT_WAIT = 5  # s: so lange darf das Beenden auf das Einstellungsfenster warten
 
 
 class App:
@@ -41,6 +49,8 @@ class App:
 
         self.state = "idle"  # idle | recording | transcribing
         self.record_source = None  # "ptt" | "toggle"
+        self._vu_job = None
+        self.settings = None  # Einstellungsfenster, entsteht beim ersten Öffnen
         self.status_text = "Modell lädt …"
 
         # Die App stützt sich auf Recorder.sample_rate, pre_roll_seconds, max_seconds und
@@ -68,8 +78,9 @@ class App:
         )
         self.history = History(keep=self.cfg["history"])
         self.tray = Tray(
-            on_quit=lambda: self.ui(self.quit),
+            on_quit=lambda: self.ui(self._request_quit),
             get_status=lambda: self.status_text,
+            on_settings=lambda: self.ui(self._open_settings),
             on_retry=lambda: self.ui(self._retry),
             can_retry=lambda: self.history.retryable() is not None,
         )
@@ -131,15 +142,18 @@ class App:
             return
         self.state = "recording"
         self.overlay.show_recording()
+        if self._vu_job:  # nach Esc und sofortigem Neustart liefe sonst die alte Schleife mit
+            self.root.after_cancel(self._vu_job)
         self._vu_tick()
         self.tray.set_state("recording")
 
     def _vu_tick(self):
         """Aktualisiert das VU-Meter, solange aufgenommen wird (läuft im Tk-Thread)."""
+        self._vu_job = None
         if self.state != "recording":
             return
         self.overlay.set_level(self.recorder.level)
-        self.root.after(50, self._vu_tick)
+        self._vu_job = self.root.after(50, self._vu_tick)
 
     def _warn_limit(self, seconds):
         if self.state == "recording":
@@ -162,19 +176,27 @@ class App:
         if self.state != "recording":
             return
         self.state = "idle"
-        try:
-            audio = self.recorder.stop()
-        except Exception as exc:
-            log.exception("Aufnahme konnte nicht beendet werden")
-            self.overlay.flash(f"Fehler bei der Aufnahme: {_short(exc)}", "error", 6000)
+        cfg, window = self.dictation_cfg, self.dictation_window
+        audio, rate, problem = self._end_recording()
+        if problem:
+            self._run_in_background(lambda: self._rescue(audio, rate, cfg, problem))
+        # Der Vorlauf stammt aus der Zeit vor dem Tastendruck und zählt nicht mit
+        elif len(audio) / rate - self.recorder.pre_roll_seconds < MIN_SECONDS:
+            self.overlay.flash("Zu kurz – nichts aufgenommen", "info", 1200)
         else:
-            # Der Vorlauf stammt aus der Zeit vor dem Tastendruck und zählt nicht mit
-            if len(audio) / self.recorder.sample_rate - self.recorder.pre_roll_seconds < MIN_SECONDS:
-                self.overlay.flash("Zu kurz – nichts aufgenommen", "info", 1200)
-            else:
-                cfg, window = self.dictation_cfg, self.dictation_window
-                self._run_in_background(lambda: self._dictate(audio, cfg, window))
+            self._run_in_background(lambda: self._dictate(audio, cfg, window))
         self.tray.set_state("idle")  # zuletzt: Ein Tray-Fehler darf keine Aufnahme kosten
+
+    def _end_recording(self):
+        """Ergebnis: (Ton, Abtastrate, ""). Scheitert die Umrechnung zweimal, kommen stattdessen die
+        rohen Blöcke in der Rate des Mikrofons und der Grund."""
+        for _attempt in range(2):
+            try:
+                return self.recorder.stop(), self.recorder.sample_rate, ""
+            except Exception as exc:
+                log.exception("Aufnahme konnte nicht beendet werden")
+                problem = _short(exc)
+        return self.recorder.take_raw(), self.recorder.capture_rate, problem
 
     def _retry(self):
         """Tray: das jüngste Diktat ohne Ergebnis noch einmal verarbeiten, mit heutigen Einstellungen."""
@@ -211,6 +233,15 @@ class App:
             text, ms = f"{text} – {settings_problem()}", max(ms, 5000)
         self.overlay.flash(text, kind, ms)
         self.tray.refresh()  # "erneut versuchen" gibt es jetzt vielleicht (oder nicht mehr)
+        if self.settings:
+            self.settings.show_history()
+
+    def _rescue(self, blocks, rate, cfg, problem):
+        """Aufnahme, die sich nicht umrechnen ließ: roh sichern, der erneute Versuch rechnet sie um."""
+        text = f"Fehler bei der Aufnahme: {problem}"
+        if not blocks:
+            return text, "error", 6000
+        return self._kept(text, "error", self.history.add(blocks, rate, keep=cfg["history"]))
 
     def _dictate(self, audio, cfg, window):
         """Neues Diktat: sichern, erkennen, einfügen."""
@@ -225,7 +256,7 @@ class App:
             return f"Fehler beim Einfügen – Text gesichert, {RETRY_HINT}", "error", 6000
         self.history.done(entry)
         if result.hint:
-            return f"Eingefügt – {result.hint}", "ok", 2500
+            return f"Eingefügt – {result.hint}", "ok", 5000 if polish.NO_KEY in result.hint else 2500
         return "Eingefügt", "ok", 1000
 
     def _recover(self, entry, cfg):
@@ -233,7 +264,8 @@ class App:
         deshalb landet der Text in der Zwischenablage und nicht irgendwo im Bild."""
         self.history.tried(entry)
         if entry.status != UNPASTED:
-            _result, problem = self._recognize(entry, self.history.load_audio(entry), cfg, window=("", ""))
+            _result, problem = self._recognize(
+                entry, self.history.load_audio(entry, cfg["sample_rate"]), cfg, window=("", ""))
             if problem:
                 return problem
         copy_text(entry.text)
@@ -267,16 +299,53 @@ class App:
         self.status_text = text
         if text.startswith("Bereit"):
             self.tray.set_state("idle")
-            self.overlay.flash(
-                f"{text} – {self.cfg['hotkey_ptt'].upper()} halten oder {self.cfg['hotkey_toggle'].upper()} drücken",
-                "ok",
-                3000,
-            )
+            if self.state == "transcribing":  # das wartende Diktat ist jetzt dran
+                self.overlay.show_busy("Transkribiere")
+            else:
+                self.overlay.flash(f"{text} – {self._how_to_dictate()}", "ok", 3000)
         elif text.startswith("Fehler"):
             self.tray.set_state("error")
             self.overlay.flash(f"{text} – Details in app.log", "error", 5000)
         else:
             self.tray.set_state("loading")
+
+    def _how_to_dictate(self):
+        ptt, toggle = self.cfg["hotkey_ptt"], self.cfg["hotkey_toggle"]
+        ways = [ptt and f"{hotkey.label(ptt)} halten", toggle and f"{hotkey.label(toggle)} drücken"]
+        return " oder ".join(filter(None, ways)) or "keine Taste eingestellt"
+
+    # ---- Einstellungsfenster ----
+
+    def _open_settings(self):
+        try:
+            if not self.settings:
+                from flow.settings_window import SettingsWindow  # lädt customtkinter, das dauert etwas
+
+                self.settings = SettingsWindow(
+                    self.root, self.ui, self.history, self.hotkeys,
+                    get_state=lambda: self.state, on_saved=self._settings_saved, notify=self.overlay.flash)
+            self.settings.open()
+        except Exception as exc:
+            log.exception("Einstellungsfenster lässt sich nicht öffnen")
+            reason = "bitte setup.bat ausführen" if isinstance(exc, ImportError) else _short(exc)
+            self.overlay.flash(f"Fehler: Einstellungen nicht verfügbar, {reason}", "error", 6000)
+
+    def _settings_saved(self, changes):
+        """Übernimmt, was nicht ohnehin je Diktat neu gelesen wird. Das sind nur die Tasten."""
+        self.tray.refresh()
+        if not {"hotkey_ptt", "hotkey_toggle"} & changes.keys():
+            return
+        if self.state != "idle":  # sonst fehlte das Loslassen der gehaltenen Taste
+            self.root.after(200, lambda: self._settings_saved(changes))
+            return
+        self.cfg = {**self.cfg, **{k: load_config()[k] for k in ("hotkey_ptt", "hotkey_toggle")}}
+        failed = self.hotkeys.change(self.cfg["hotkey_ptt"], self.cfg["hotkey_toggle"])
+        self._report_hotkeys(failed)
+
+    def _report_hotkeys(self, failed):
+        if failed:
+            names = ", ".join(map(hotkey.label, failed))
+            self.overlay.flash(f"Fehler: Taste {names} geht nicht, bitte in den Einstellungen ändern", "error", 8000)
 
     # ---- Verknüpfungen beim ersten Start ----
 
@@ -301,7 +370,7 @@ class App:
     # ---- Lebenszyklus ----
 
     def run(self):
-        self.hotkeys.register()
+        failed_keys = self.hotkeys.register()
         self.tray.start()
         # Mikrofon vor dem Modell-Load öffnen: die Liveness-Probe braucht freie
         # Callbacks und würde neben der CUDA-Initialisierung fälschlich leer ausgehen
@@ -311,11 +380,22 @@ class App:
         except Exception as exc:
             log.exception("Mikrofon-Stream konnte nicht geöffnet werden")
             self.overlay.flash(f"Mikrofon-Fehler: {exc}", "error", 4000)
+        self._report_hotkeys(failed_keys)
         self.transcriber.load_async()
         self._poll_queue()
         # Verknüpfungen still anlegen, leicht verzögert (nach der Start-Overlay-Meldung)
         self.root.after(800, self._ensure_shortcuts)
         self.root.mainloop()
+
+    def _request_quit(self, deadline=None):
+        """Tray "Beenden": Das Einstellungsfenster fragt vorher nach ungespeicherten Änderungen."""
+        deadline = deadline or time.monotonic() + QUIT_WAIT
+        if self.settings and self.settings.saving and time.monotonic() < deadline:
+            self.root.after(100, lambda: self._request_quit(deadline))
+        elif self.settings and not self.settings.saving:
+            self.settings.leave(self.quit)
+        else:
+            self.quit()
 
     def quit(self):
         log.info("Beende App")
@@ -341,7 +421,9 @@ class App:
         """Eine Aufnahme, die beim Beenden noch läuft, wartet beim nächsten Start im Tray."""
         keep = load_config()["history"]
         if self.state == "recording" and keep:
-            self.history.add(self.recorder.stop(), self.recorder.sample_rate, keep=True)
+            audio, rate, _problem = self._end_recording()
+            if len(audio):
+                self.history.add(audio, rate, keep=True)
         self.history.close(keep)
 
 
@@ -369,12 +451,25 @@ def setup_logging():
     )
 
 
-def main():
+def enable_sharp_windows():
+    """Windows skaliert die Fenster sonst als Bild hoch, das wird unscharf. Muss vor tk.Tk() laufen.
+    customtkinter setzt später dieselbe Einstellung; das zweite Mal hat keine Wirkung."""
+    with contextlib.suppress(Exception):
+        ctypes.WinDLL("shcore").SetProcessDpiAwareness(2)  # je Bildschirm
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="app.py", description="Open Whisper: Diktieren in jede Anwendung")
+    parser.add_argument("--file", metavar="X.WAV", help="nur diese Datei erkennen und den Text ausgeben")
+    args = parser.parse_args(argv)
+    if args.file is not None:
+        hard_exit(file_mode.run(args.file))
     setup_logging()
     lock = acquire_single_instance_lock()
     if lock is None:
         log.error("Lokales Diktat läuft bereits – zweite Instanz wird beendet.")
         return
+    enable_sharp_windows()
     app = App()
     exit_code = 0
     try:

@@ -23,6 +23,7 @@ import wave
 import numpy as np
 
 from flow.config import data_dir, read_or_set_aside, write_json
+from flow.recorder import resample
 
 log = logging.getLogger(__name__)
 
@@ -65,14 +66,16 @@ class History:
     # ---- Ablauf eines Diktats ----
 
     def add(self, audio, sample_rate, keep):
-        """Neues Diktat: sichert die Aufnahme (float32, mono) und liefert seinen Eintrag."""
+        """Neues Diktat: sichert die Aufnahme (float32, mono, am Stück oder als Liste von Blöcken)
+        und liefert seinen Eintrag."""
+        blocks = audio if isinstance(audio, list) else [audio]
         now = datetime.datetime.now().astimezone()
         entry = Entry(id=now.strftime("%Y%m%d-%H%M%S-%f"), time=now.isoformat(timespec="seconds"))
         try:
-            self._write_wav(entry, audio, sample_rate)
+            self._write_wav(entry, blocks, sample_rate)
         except Exception as exc:
             log.error("Aufnahme konnte nicht gesichert werden (%s)", exc)
-            self._unsaved[entry.id] = audio
+            self._unsaved[entry.id] = blocks, sample_rate
         with self._lock:
             if not keep:
                 self._memory_only.add(entry.id)
@@ -111,28 +114,58 @@ class History:
         vergeblichen Versuch (tried) kommt erst das nächstältere dran."""
         with self._lock:
             waiting = [e for e in reversed(self._entries) if e.status == UNPASTED
-                       or (e.status == UNRECOGNIZED and self._has_audio(e))]
+                       or (e.status == UNRECOGNIZED and self.has_audio(e))]
             return min(waiting, key=lambda e: self._tries[e.id], default=None)
 
     def tried(self, entry):
         with self._lock:
             self._tries[entry.id] += 1
 
+    def has_audio(self, entry):
+        """Lässt sich das Diktat noch einmal erkennen?"""
+        return entry.id in self._unsaved or self._wav(entry).exists()
+
     def is_on_disk(self, entry):
         return self._wav(entry).exists()
 
-    def load_audio(self, entry):
-        """Die gesicherte Aufnahme, wie add() sie bekommen hat (float32, mono)."""
+    def load_audio(self, entry, sample_rate):
+        """Die gesicherte Aufnahme (float32, mono) in dieser Abtastrate."""
         if entry.id in self._unsaved:
-            return self._unsaved[entry.id]
-        with wave.open(str(self._wav(entry)), "rb") as wav:
-            pcm = np.frombuffer(wav.readframes(wav.getnframes()), dtype=np.int16)
-            return pcm.astype(np.float32) / 32767
+            blocks, rate = self._unsaved[entry.id]
+            audio = np.concatenate(blocks)
+        else:
+            with wave.open(str(self._wav(entry)), "rb") as wav:
+                rate = wav.getframerate()
+                audio = np.frombuffer(wav.readframes(wav.getnframes()), dtype=np.int16).astype(np.float32) / 32767
+        return audio if rate == sample_rate else resample(audio, rate, sample_rate)
 
     def entries(self):
         """Kopie aller Einträge, jüngster zuerst (für die Anzeige)."""
         with self._lock:
             return [dataclasses.replace(e) for e in reversed(self._entries)]
+
+    # ---- Löschen (nur, solange kein Diktat in Arbeit ist) ----
+
+    def delete(self, entry_id):
+        """Löscht ein Diktat samt Aufnahme. Ergebnis: True, wenn auf der Platte nichts davon blieb."""
+        with self._lock:
+            gone = [e for e in self._entries if e.id == entry_id]
+            self._entries = [e for e in self._entries if e.id != entry_id]
+            for entry in gone:
+                self._delete_audio(entry)
+            return self._save() and not any(self._wav(e).exists() for e in gone)
+
+    def clear(self):
+        """Löscht alle Diktate, Aufnahmen und beiseitegelegte kaputte Verlaufsdateien. Ergebnis wie delete()."""
+        with self._lock:
+            self._entries = []
+            self._memory_only.clear()
+            self._unsaved.clear()
+            self._loaded = True  # was in einer unlesbaren Datei steht, soll ja auch weg
+            self._delete_recordings()
+            broken = f"{self._file.stem}.kaputt-*{self._file.suffix}"
+            self._remove(self._file.parent.glob(broken))
+            return self._save() and not any(self._recordings.glob("*")) and not any(self._file.parent.glob(broken))
 
     def close(self, keep):
         """Beim Beenden: Ist der Verlauf aus, bleibt keine Aufnahme liegen."""
@@ -157,13 +190,10 @@ class History:
         self._entries.sort(key=lambda e: e.id)
         self._loaded = True
 
-    def _has_audio(self, entry):
-        return entry.id in self._unsaved or self._wav(entry).exists()
-
     def _wav(self, entry):
         return self._recordings / f"{entry.id}.wav"
 
-    def _write_wav(self, entry, audio, sample_rate):
+    def _write_wav(self, entry, blocks, sample_rate):
         self._recordings.mkdir(parents=True, exist_ok=True)
         path = self._wav(entry)
         temp = path.with_suffix(".tmp")  # erst fertig schreiben: eine halbe WAV wäre wertlos
@@ -171,7 +201,8 @@ class History:
             wav.setnchannels(1)
             wav.setsampwidth(2)
             wav.setframerate(sample_rate)
-            wav.writeframes((np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes())
+            for block in blocks:
+                wav.writeframes((np.clip(block, -1, 1) * 32767).astype(np.int16).tobytes())
         os.replace(temp, path)
 
     def _delete_audio(self, entry):
@@ -182,24 +213,31 @@ class History:
             log.error("Aufnahme konnte nicht gelöscht werden (%s)", exc)
 
     def _delete_recordings(self, pattern="*"):
-        for path in self._recordings.glob(pattern):
+        self._remove(self._recordings.glob(pattern))
+
+    @staticmethod
+    def _remove(paths):
+        for path in paths:
             try:
                 path.unlink()
             except OSError as exc:
-                log.error("Aufnahme konnte nicht gelöscht werden (%s)", exc)
+                log.error("Datei konnte nicht gelöscht werden (%s)", exc)
 
     def _trim(self):
         for entry in self._entries[:-MAX_ENTRIES]:
             self._delete_audio(entry)
             self._memory_only.discard(entry.id)
         del self._entries[:-MAX_ENTRIES]
-        for entry in [e for e in self._entries if self._has_audio(e)][:-MAX_RECORDINGS]:
+        for entry in [e for e in self._entries if self.has_audio(e)][:-MAX_RECORDINGS]:
             self._delete_audio(entry)
 
     def _save(self):
+        """Ergebnis: True, wenn die Datei jetzt auf dem Stand ist."""
         try:
             if not self._loaded:  # sonst gingen die alten Einträge beim Schreiben verloren
                 self._load()
             write_json(self._file, [dataclasses.asdict(e) for e in self._entries if e.id not in self._memory_only])
+            return True
         except OSError as exc:
             log.error("history.json konnte nicht geschrieben werden (%s)", exc)
+            return False

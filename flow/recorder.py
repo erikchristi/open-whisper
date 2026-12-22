@@ -43,6 +43,21 @@ def _resample_chunks(chunks, src_rate, dst_rate):
     return np.concatenate(parts).astype(np.float32, copy=False) if parts else np.zeros(0, dtype=np.float32)
 
 
+def input_devices():
+    """Mikrofone für die Auswahl: [(Wert für input_device, Name), ...]. Blockiert kurz.
+
+    Der Wert ist der Name samt Schnittstelle, denn die Nummern verschieben sich, sobald ein Gerät
+    dazukommt. Windows meldet jedes Gerät je Schnittstelle einmal; WASAPI genügt.
+    """
+    apis = [api["name"] for api in sd.query_hostapis()]
+    found = [(info["index"], info["name"], apis[info["hostapi"]]) for info in sd.query_devices()
+             if info["max_input_channels"] > 0]
+    found = [d for d in found if "WASAPI" in d[2]] or found
+    full = [f"{name}, {api}" for _index, name, api in found]
+    return [(value if full.count(value) == 1 else index, name if full.count(value) == 1 else f"{name} (Nr. {index})")
+            for value, (index, name, _api) in zip(full, found, strict=True)]
+
+
 class Recorder:
     """Hält den Input-Stream dauerhaft offen; start()/stop() kippen nur ein Sammel-Flag.
 
@@ -95,7 +110,7 @@ class Recorder:
         """
 
         def native(device):
-            info = sd.query_devices(device)
+            info = sd.query_devices(device, "input")  # ein Headset heißt als Ausgabe oft genauso
             return int(info["default_samplerate"]), min(2, info["max_input_channels"])
 
         cands = []
@@ -154,7 +169,7 @@ class Recorder:
                     pass
                 continue
             self._stream = stream
-            name = sd.query_devices(device)["name"]
+            name = sd.query_devices(device, "input")["name"]
             self.device_label = f"{name} @ {rate} Hz/{channels}ch ({label})"
             log.info("Mikrofon-Stream aktiv: %s", self.device_label)
             return
@@ -208,14 +223,19 @@ class Recorder:
         """Beendet das Sammeln und liefert das Audio (auf sample_rate resampelt);
         der Stream bleibt offen.
 
-        Scheitert die Umrechnung, liegen die Blöcke noch bis zum nächsten start() hier; ein zweiter
-        Aufruf versucht es noch einmal. Die App tut das bisher nicht."""
+        Scheitert die Umrechnung, liegen die Blöcke noch bis zum nächsten start() hier: Ein zweiter
+        Aufruf versucht es noch einmal, take_raw() liefert sie, wie sie sind."""
         with self._lock:
             self._collecting = False
         audio = _resample_chunks(self._chunks, self.capture_rate, self.sample_rate)
         self._chunks = []
         log.info("Aufnahme beendet: %.1f s", len(audio) / self.sample_rate)
         return audio
+
+    def take_raw(self):
+        """Nach gescheitertem stop(): die Blöcke der Aufnahme in capture_rate. Danach sind sie hier weg."""
+        blocks, self._chunks = self._chunks, []
+        return blocks
 
     def _callback(self, indata, frames, time_info, status):
         if status:

@@ -7,8 +7,8 @@ Drei Schichten, die spätere überstimmt die frühere:
   %APPDATA%\\open-whisper\\settings.json  persönliche Einstellungen
 
 Die App lädt zu Beginn jedes Diktats neu, Änderungen gelten also ab dem nächsten Diktat.
-Ausnahme sind die RESTART_KEYS: Tasten, Mikrofon und lokales Modell richtet die App nur beim
-Start ein.
+Ausnahme sind die RESTART_KEYS: Tasten, Mikrofon und lokales Modell richtet die App beim Start
+ein. Nur die Tasten übernimmt sie auch sofort, wenn das Einstellungsfenster sie ändert.
 """
 
 import copy
@@ -44,7 +44,7 @@ DEFAULTS = {
     "polish": True,
     "polish_timeout_seconds": 20,  # danach gilt der Rohtext
     "provider": "mistral",         # "mistral" | "openai" | "groq" | "google" | "deepseek" | "custom"
-    "models": {},                  # {Anbieter: Modell}; fehlt einer, gilt die Vorgabe von flow.polish
+    "models": {},                  # {Anbieter: Modell}; fehlt einer, gilt die Vorgabe von flow.providers
     "provider_urls": {},           # {Anbieter: Basis-Adresse}; fehlt einer, gilt die übliche Adresse
     "dictionary": [],              # [{"write": "Logikfusion", "heard": ["logik fusion"]}]
     "snippets": [],                # [{"trigger": "meine signatur", "text": "Viele Grüße ..."}]
