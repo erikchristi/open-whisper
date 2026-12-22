@@ -8,6 +8,8 @@ Immer als "from flow import secrets" einbinden: "import secrets" ist das Modul v
 
 import logging
 
+from flow.config import load_config
+
 log = logging.getLogger(__name__)
 
 SERVICE = "open-whisper"
@@ -22,6 +24,32 @@ def get_key(provider):
     except Exception as exc:
         log.warning("Key-Ablage nicht lesbar (%s)", type(exc).__name__)
         return None
+
+
+def server_and_key(provider, cfg):
+    """Adresse und Key eines Anbieters aus demselben Stand, dem von jetzt. Unmittelbar vor jeder Anfrage
+    aufrufen: cfg stammt vom Beginn des Diktats, und inzwischen können beide neu gespeichert sein. Ein Key
+    darf nie an eine Adresse gehen, zu der er nicht gehört.
+
+    Ergebnis: (cfg, Key oder None). Gilt inzwischen eine andere Adresse, steht sie in der gelieferten Kopie,
+    zusammen mit den Modellen dazu. Der Key steht nie darin.
+
+    Das Einstellungsfenster löscht bei einer neuen Adresse erst den alten Key, speichert dann die Adresse und
+    zuletzt den neuen Key. Ist die Adresse vor und nach dem Lesen des Keys dieselbe, gehört er also zu ihr.
+    """
+    for _attempt in range(5):
+        now = load_config()
+        key = get_key(provider)
+        if _address(provider, load_config()) == _address(provider, now):
+            if _address(provider, now) != _address(provider, cfg):
+                cfg = {**cfg, **{name: now[name] for name in ("provider_urls", "models", "asr_model")}}
+            return cfg, key
+    log.warning("Die Adresse ändert sich laufend, es geht kein Key hinaus")
+    return cfg, None
+
+
+def _address(provider, cfg):
+    return cfg["provider_urls"].get(provider)
 
 
 def set_key(provider, key):

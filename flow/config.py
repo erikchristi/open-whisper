@@ -11,10 +11,12 @@ Ausnahme sind die RESTART_KEYS: Tasten, Mikrofon und lokales Modell richtet die 
 ein. Nur die Tasten übernimmt sie auch sofort, wenn das Einstellungsfenster sie ändert.
 """
 
+import contextlib
 import copy
 import json
 import logging
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -63,7 +65,9 @@ MINIMUM = {"sample_rate": 8000, "max_seconds": 1, "pre_roll_seconds": 0,
 # hat, bei dem darf ein Tippfehler es nicht wieder einschalten.
 PRIVATE = {"history": False, "polish": False, "asr": "local"}
 
-_last_good = None  # settings.json, wie sie zuletzt lesbar war
+# Laden und Speichern nie gleichzeitig: Windows tauscht keine Datei aus, die gerade jemand liest
+_lock = threading.RLock()
+_last_good = None  # (Optionen, unbrauchbare) aus settings.json, wie sie zuletzt lesbar war
 _problem = ""
 
 
@@ -77,19 +81,25 @@ def load_config(path=None):
 
     Ist settings.json unlesbar, gilt ihr letzter lesbarer Stand, sonst PRIVATE.
     """
-    global _last_good, _problem
-    _problem = ""
-    cfg = _load_base(path)
-    try:
-        own = _last_good = _load_options(data_dir() / "settings.json")
-    except (ValueError, OSError):
-        own = _last_good or PRIVATE
-    return {**cfg, **own}
+    return _load(path)[0]
 
 
 def settings_problem():
     """Kurze Meldung für den Nutzer, wenn beim letzten load_config() etwas unbrauchbar war."""
     return _problem
+
+
+def history_is_off():
+    """Hat der Nutzer den Verlauf selbst abgeschaltet? False auch dann, wenn er nur vorsichtshalber
+    aus ist, weil eine Datei unlesbar oder der Wert unbrauchbar ist: Dann wird nichts gelöscht."""
+    cfg, guessed, _repairable = _load()
+    return not cfg["history"] and "history" not in guessed
+
+
+def repairable():
+    """Optionen, deren Wert in settings.json unbrauchbar ist, bei einer unlesbaren die aus PRIVATE.
+    save_settings() kann sie ersetzen."""
+    return _load()[2]
 
 
 def save_settings(changes):
@@ -99,45 +109,69 @@ def save_settings(changes):
     spätere Voreinstellungen durchkommen. Andere Einträge der Datei bleiben unangetastet.
     """
     path = data_dir() / "settings.json"
-    base = _load_base()
-    try:
-        stored = read_or_set_aside(path, dict, instead=_last_good or PRIVATE)
-        stored.update({k: v for k, v in changes.items() if k in DEFAULTS and (k in stored or v != base[k])})
-        write_json(path, stored)
-        return True
-    except OSError as exc:
-        log.error("settings.json konnte nicht geschrieben werden (%s).", exc)
-        return False
+    with _lock:
+        base = _load_base()[0]
+        try:
+            stored = read_or_set_aside(path, dict, instead=_last_good[0] if _last_good else PRIVATE)
+            stored.update({k: v for k, v in changes.items() if k in DEFAULTS and (k in stored or v != base[k])})
+            write_json(path, stored)
+            return True
+        except (OSError, ValueError, TypeError) as exc:  # auch Zeichen, die UTF-8 nicht kennt
+            log.error("settings.json konnte nicht geschrieben werden (%s).", exc)
+            return False
+
+
+def _load(path=None):
+    """Ergebnis: (alle Optionen, davon aus PRIVATE geraten, unbrauchbar in settings.json)."""
+    global _last_good, _problem
+    with _lock:
+        base, base_guessed, problem = _load_base(path)
+        try:
+            own, unusable = _last_good = _load_options(data_dir() / "settings.json")
+            repairable = unusable
+            if unusable:
+                problem = _unusable_text("settings.json", unusable)
+        except (ValueError, OSError):
+            own, unusable = _last_good or (PRIVATE, set(PRIVATE))
+            repairable = set(PRIVATE)  # sie wird beim Speichern neu geschrieben
+            problem = "settings.json ist nicht lesbar"
+        _problem = problem
+        return {**base, **own}, (base_guessed - own.keys()) | unusable, repairable
 
 
 def _load_base(path=None):
+    """Voreinstellungen samt config.json. Ergebnis: (Optionen, davon geraten, Meldung oder "")."""
+    path = Path(path) if path else CONFIG_PATH
     try:
-        found = _load_options(Path(path) if path else CONFIG_PATH)
+        found, unusable = _load_options(path)
+        problem = _unusable_text(path.name, unusable) if unusable else ""
     except (ValueError, OSError):
-        found = PRIVATE
-    return {**copy.deepcopy(DEFAULTS), **found}
+        found, unusable, problem = PRIVATE, set(PRIVATE), f"{path.name} ist nicht lesbar"
+    return {**copy.deepcopy(DEFAULTS), **found}, unusable, problem
+
+
+def _unusable_text(name, unusable):
+    return f"unbrauchbar in {name}: {', '.join(sorted(unusable))}"
 
 
 def _load_options(path):
-    """Die brauchbaren Optionen einer Datei; keine, wenn sie fehlt."""
-    global _problem
+    """(Optionen einer Datei, Namen der unbrauchbaren). Für die gilt PRIVATE oder die Vorgabe. Fehlt die
+    Datei, gibt es keine; ist sie unlesbar, kommt ValueError oder OSError."""
     try:
         found = _read_json(path, dict)
     except FileNotFoundError:
-        return {}
+        return {}, set()
     except (ValueError, OSError) as exc:
         log.error("%s konnte nicht gelesen werden (%s)", path.name, exc)
-        _problem = f"{path.name} ist nicht lesbar"
         raise
     unknown = set(found) - set(DEFAULTS)
     if unknown:
         log.warning("Unbekannte Optionen in %s: %s", path.name, ", ".join(sorted(unknown)))
     unusable = {k for k in set(found) - unknown if not _fits(k, found[k])}
     if unusable:
-        _problem = f"unbrauchbar in {path.name}: {', '.join(sorted(unusable))}"
-        log.warning("Werte %s", _problem)
+        log.warning("Werte %s", _unusable_text(path.name, unusable))
     usable = {k: v for k, v in found.items() if k not in unknown | unusable}
-    return usable | {k: v for k, v in PRIVATE.items() if k in unusable}
+    return usable | {k: v for k, v in PRIVATE.items() if k in unusable}, unusable
 
 
 def _fits(key, value):
@@ -176,7 +210,13 @@ def read_or_set_aside(path, kind, instead=()):
 
 def write_json(path, data):
     """Schreibt erst daneben und tauscht dann aus: Ein Absturz hinterlässt nie eine halbe Datei."""
+    content = json.dumps(data, indent=2, ensure_ascii=False).encode("utf-8")
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + ".tmp")
-    temp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(temp, path)
+    try:
+        temp.write_bytes(content)
+        os.replace(temp, path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            temp.unlink(missing_ok=True)
+        raise

@@ -8,8 +8,9 @@ jüngsten MAX_RECORDINGS Aufnahmen; lässt sich eine nicht speichern, bleibt sie
   %APPDATA%\\open-whisper\\history.json      Liste, ältestes zuerst: id, time, status, text, raw
   %APPDATA%\\open-whisper\\recordings\\*.wav  Aufnahmen ohne Ergebnis, Dateiname = id
 
-Ist der Verlauf aus (keep=False), stehen neue Texte nur im Arbeitsspeicher, und close() löscht alle
-Aufnahmen. Ältere Einträge in history.json bleiben.
+Ist der Verlauf aus (keep=False), stehen neue Texte nur im Arbeitsspeicher. Hat ihn der Nutzer selbst
+abgeschaltet (delete=True), verschwinden beim Start und beim Beenden auch alle Aufnahmen. Ältere
+Einträge in history.json bleiben.
 """
 
 import collections
@@ -48,7 +49,8 @@ class History:
     """Darf aus jedem Thread benutzt werden. Probleme mit der Platte stehen im Log und halten
     kein Diktat auf."""
 
-    def __init__(self, keep=True):
+    def __init__(self, delete=False):
+        """delete: Aufnahmen aus früheren Läufen löschen."""
         self._lock = threading.Lock()
         self._file = data_dir() / "history.json"
         self._recordings = data_dir() / "recordings"
@@ -57,7 +59,7 @@ class History:
         self._tries = collections.Counter()  # id -> erneute Versuche
         self._entries = []
         self._loaded = False
-        self._delete_recordings("*.tmp" if keep else "*")
+        self._delete_recordings("*" if delete else "*.tmp")
         try:
             self._load()
         except OSError as exc:
@@ -167,9 +169,9 @@ class History:
             self._remove(self._file.parent.glob(broken))
             return self._save() and not any(self._recordings.glob("*")) and not any(self._file.parent.glob(broken))
 
-    def close(self, keep):
-        """Beim Beenden: Ist der Verlauf aus, bleibt keine Aufnahme liegen."""
-        if not keep:
+    def close(self, delete):
+        """Beim Beenden: Hat der Nutzer den Verlauf abgeschaltet, bleibt keine Aufnahme liegen."""
+        if delete:
             self._delete_recordings()
 
     # ---- intern ----
@@ -238,6 +240,6 @@ class History:
                 self._load()
             write_json(self._file, [dataclasses.asdict(e) for e in self._entries if e.id not in self._memory_only])
             return True
-        except OSError as exc:
+        except (OSError, ValueError, TypeError) as exc:  # auch Zeichen, die UTF-8 nicht kennt
             log.error("history.json konnte nicht geschrieben werden (%s)", exc)
             return False

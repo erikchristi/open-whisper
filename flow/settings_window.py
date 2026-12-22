@@ -27,7 +27,7 @@ from urllib.parse import urlsplit
 import customtkinter as ctk
 
 from flow import hotkey, providers, secrets
-from flow.config import load_config, save_settings, settings_problem
+from flow.config import history_is_off, load_config, repairable, save_settings, settings_problem
 from flow.history import UNPASTED, UNRECOGNIZED
 from flow.injector import copy_text
 from flow.overlay import COLORS, MUTED_FG, PILL_BG, PILL_EDGE, TEXT_FG
@@ -44,6 +44,8 @@ BG, EDGE, TEXT, MUTED = map(_hex, (PILL_BG, PILL_EDGE, TEXT_FG, MUTED_FG))
 SURFACE, FIELD, HOVER = "#26272c", "#17181b", "#3a3c44"
 OK, ERROR, WARN = (_hex(COLORS[kind]) for kind in ("ok", "error", "busy"))
 WIDTH, HEIGHT = 900, 660
+NAV_WIDTH, MARGIN = 176, 28
+FOOTER_WIDTH = WIDTH - NAV_WIDTH - 2 * MARGIN
 ICON = Path(__file__).resolve().parent.parent / "open-whisper.ico"
 
 STANDARD_MIC = "Standard (von Windows)"
@@ -51,6 +53,11 @@ CAPTURE_MS = 8000  # so lange wartet "Taste drücken"
 SHIFT, CONTROL, ALT = 0x1, 0x4, 0x20000  # event.state
 MODIFIER_KEYS = ("Shift", "Control", "Alt", "Win", "Caps_Lock", "Num_Lock", "ISO_Level3")
 LOCAL_URL = providers.PROVIDERS["custom"].url
+
+
+# Optionen, die man im Fenster sieht und die es deshalb ersetzen darf, wenn sie unbrauchbar sind
+VISIBLE = {"asr", "polish", "provider", "models", "provider_urls", "input_device", "hotkey_ptt", "hotkey_toggle",
+           "max_seconds", "dictionary", "snippets", "history"}
 
 
 class _Connection:
@@ -87,6 +94,8 @@ class SettingsWindow:
         self._request = 0           # ebenso für Verbindungstest und Modell-Liste
         self.visible = False
         self.saving = False
+        self._sent = None           # _entered() beim Klick auf "Speichern", solange gespeichert wird
+        self._leave_next = None     # so geht es nach dem Speichern weiter, wenn inzwischen jemand schließen wollte
         self._answers = []          # Knöpfe der offenen Rückfrage
         self._question = None       # Aktion für "Abbrechen", solange eine Rückfrage offen ist
         self._captured = None       # Hotkey-Feld, das auf einen Tastendruck wartet
@@ -115,7 +124,7 @@ class SettingsWindow:
         x = max(0, (root.winfo_screenwidth() - round(WIDTH * scale)) // 2)
         y = max(0, (root.winfo_screenheight() - round(self._height * scale)) // 3)
         self.win.geometry(f"{WIDTH}x{self._height}+{x}+{y}")
-        self.win.minsize(WIDTH - 60, min(520, self._height))
+        self.win.minsize(WIDTH, min(520, self._height))
 
         self._make_variables()
         self._build()
@@ -143,16 +152,16 @@ class SettingsWindow:
     def leave(self, then):
         """Schließt das Fenster und ruft then(). Bei ungespeicherten Änderungen fragt es vorher."""
         self._end_capture()
-        if self.saving or not self.visible:  # ein Fehler beim Speichern meldet sich dann in der Pille
-            self._hide()
-            then()
-        elif not self.is_dirty():
-            self._hide()
+        if self.visible and self.saving and self._unsent():
+            self._leave_next = then  # fragt, sobald das Speichern fertig ist
+            self._say("Speichere … Danach geht es mit deinen neuen Änderungen weiter.", MUTED)
+        elif not self.visible or self.saving or not self.is_dirty():
+            self._hide()  # ein Fehler beim Speichern meldet sich dann in der Pille
             then()
         else:
             self._to_front()
             self._ask("Du hast Änderungen, die noch nicht gespeichert sind.",
-                      ("Speichern", lambda: self.save(then=lambda: (self._hide(), then()))),
+                      ("Speichern", lambda: self.save(then=lambda: self.leave(then))),
                       ("Verwerfen", lambda: (self._hide(), then())))
 
     def _hide(self):
@@ -218,40 +227,77 @@ class SettingsWindow:
         self._session += 1
         self._loading = True
         cfg = self._base = load_config()
-        self._asr.set("mistral" if cfg["asr"] == "mistral" else "local")
-        self._polish.set(cfg["polish"])
-        self._provider_label.set(self._labels.get(cfg["provider"], self._labels["mistral"]))
-        for name, connection in self._connections.items():
+        for connection in self._connections.values():
             connection.key.set("")
             connection.key_saved = None
             connection.models = []
-            connection.url.set(_text(cfg["provider_urls"], name) or providers.PROVIDERS[name].url)
-            connection.model.set(_text(cfg["models"], name))
-        self._ptt.set(hotkey.label(cfg["hotkey_ptt"]))
-        self._toggle.set(hotkey.label(cfg["hotkey_toggle"]))
-        self._minutes.set(_minutes(cfg["max_seconds"]))
-        self._keep_history.set(cfg["history"])
         self._mics = {STANDARD_MIC: None}
-        self._mic_before = STANDARD_MIC
-        if cfg["input_device"] is not None:
-            self._mic_before = f"Eigene Einstellung: {cfg['input_device']}"
-            self._mics[self._mic_before] = cfg["input_device"]
-        self._mic.set(self._mic_before)
-        self.mic_menu.configure(values=list(self._mics))
+        for variable, shown in self._fields(cfg):
+            variable.set(shown)
         self._loading = False
         self.dictionary.load(cfg["dictionary"])
         self.snippets.load(cfg["snippets"])
+        if self._sent:  # wieder geöffnet, während noch gespeichert wird
+            self._sent = self._entered()
         self._show_provider()
         self._list_history()
         problem = settings_problem()
         if problem == "settings.json ist nicht lesbar":
-            problem += ". Beim Speichern entsteht eine neue, die alte bleibt umbenannt liegen."
+            problem += ". Speichern legt eine neue an, so wie es hier steht. Die alte bleibt umbenannt liegen."
+        elif problem and repairable():
+            problem += ". Speichern ersetzt das durch die Werte, die hier stehen."
         elif problem:
             problem += ". Bis das behoben ist, gelten dafür sichere Vorgaben."
+        if problem and not cfg["history"] and not history_is_off():
+            problem += " Der Verlauf ist vorsichtshalber aus."
         self._say(problem and f"Achtung: {problem}", WARN)
 
         self._background(lambda: {name: bool(secrets.get_key(name)) for name in providers.PROVIDERS}, self._got_keys)
         self._background(input_devices, self._got_mics)
+
+    def _fields(self, cfg):
+        """[(Variable, was sie bei diesen Einstellungen zeigt)] für alle einfachen Felder."""
+        fields = [(self._asr, "mistral" if cfg["asr"] == "mistral" else "local"),
+                  (self._polish, cfg["polish"]),
+                  (self._provider_label, self._labels.get(cfg["provider"], self._labels["mistral"])),
+                  (self._mic, self._mic_label(cfg["input_device"])),
+                  (self._ptt, hotkey.label(cfg["hotkey_ptt"])),
+                  (self._toggle, hotkey.label(cfg["hotkey_toggle"])),
+                  (self._minutes, _minutes(cfg["max_seconds"])),
+                  (self._keep_history, cfg["history"])]
+        for name, connection in self._connections.items():
+            fields += [(connection.url, _text(cfg["provider_urls"], name) or providers.PROVIDERS[name].url),
+                       (connection.model, _text(cfg["models"], name))]
+        return fields
+
+    def _mic_label(self, device):
+        """So steht dieses Mikrofon in der Auswahl. Ist es nicht angeschlossen, kommt es dazu."""
+        label = next((label for label, value in self._mics.items() if _same_device(value, device)), None)
+        if label is None:
+            label = f"Eigene Einstellung: {device}"
+            self._mics[label] = device
+        self.mic_menu.configure(values=list(self._mics))
+        return label
+
+    def _entered(self):
+        """Alles, was gerade im Fenster steht, zum Vergleichen."""
+        return ([variable.get() for variable, _shown in self._fields(self._base)],
+                self.dictionary.snapshot(), self.snippets.snapshot(), self._new_keys())
+
+    def _unsent(self):
+        """Steht im Fenster etwas, das beim laufenden Speichern nicht dabei ist?"""
+        return self._entered() != self._sent if self._sent else self.is_dirty()
+
+    def _settle(self):
+        """Nach dem Speichern: Felder, die seitdem niemand angefasst hat, zeigen den Stand der Datei. Sonst
+        drehte das nächste Speichern zurück, was von anderer Seite dazukam."""
+        sent, dictionary, snippets, _keys = self._sent
+        self._base = load_config()
+        for (variable, shown), before in zip(self._fields(self._base), sent, strict=True):
+            if variable.get() == before:
+                variable.set(shown)
+        self.dictionary.merge(self._base["dictionary"], dictionary)
+        self.snippets.merge(self._base["snippets"], snippets)
 
     def _got_keys(self, saved):
         for name, connection in self._connections.items():
@@ -263,19 +309,12 @@ class SettingsWindow:
         if found is None:
             self.mic_note.configure(text="Die Mikrofone ließen sich nicht abfragen, Details in app.log.", text_color=ERROR)
             return
-        current = self._base["input_device"]
+        chosen = self._mics[self._mic.get()]
         mics = {STANDARD_MIC: None}
         for number, (value, name) in enumerate(found):
             mics[name if name not in mics else f"{name} ({number + 1})"] = value
-        before = next((label for label, value in mics.items() if _same_device(value, current)), None)
-        if before is None:  # nicht angeschlossen oder von Hand eingetragen
-            before = self._mic_before
-            mics[before] = current
-        untouched = self._mic.get() == self._mic_before
-        self._mics, self._mic_before = mics, before
-        if untouched:
-            self._mic.set(before)
-        self.mic_menu.configure(values=list(mics))
+        self._mics = mics
+        self._mic.set(self._mic_label(chosen))
 
     def is_dirty(self):
         try:
@@ -299,8 +338,9 @@ class SettingsWindow:
                     urls[name] = url
         return urls
 
-    def _changes(self):
-        """Die geänderten Optionen für save_settings(). _Problem, wenn eine Eingabe nicht taugt."""
+    def _changes(self, repair=False):
+        """Die geänderten Optionen für save_settings(). _Problem, wenn eine Eingabe nicht taugt. repair: dazu
+        die gezeigten Werte für alles, was in der Datei unbrauchbar ist."""
         base, cfg = self._base, load_config()  # cfg: die Datei kann sich seit dem Öffnen geändert haben
         new = {"polish": self._polish.get(), "history": self._keep_history.get()}
         if self._asr.get() != ("mistral" if base["asr"] == "mistral" else "local"):
@@ -317,7 +357,7 @@ class SettingsWindow:
         if models != cfg["models"]:
             new["models"] = models
         new.update(self._changed_urls(cfg))
-        if self._mic.get() != self._mic_before:
+        if self._mic.get() != self._mic_label(base["input_device"]):
             new["input_device"] = self._mics[self._mic.get()]
         new.update(self._changed_hotkeys())
         if self._minutes.get().strip() != _minutes(base["max_seconds"]):
@@ -328,6 +368,8 @@ class SettingsWindow:
         if changes.keys() & {"polish", "provider", "models"} and needs_model["polish"] \
                 and needs_model["provider"] == "custom" and not _text(models, "custom"):
             raise _Problem("glaettung", "Für den eigenen Server fehlt noch der Name des Modells")
+        if repair:
+            changes = {**{name: cfg[name] for name in repairable() & VISIBLE}, **changes}
         return changes
 
     def _changed_urls(self, cfg):
@@ -341,13 +383,13 @@ class SettingsWindow:
         return {} if urls == cfg["provider_urls"] else {"provider_urls": urls}
 
     def _changed_hotkeys(self):
-        fields = {"hotkey_ptt": (self._ptt, hotkey.parse_ptt), "hotkey_toggle": (self._toggle, hotkey.parse_toggle)}
+        fields = {"hotkey_ptt": self._ptt, "hotkey_toggle": self._toggle}
         # Unverändertes bleibt, wie es ist, auch wenn es von Hand eingetragen und hier nicht wählbar wäre
         new = {name: self._base[name] for name in fields}
         try:
-            for name, (variable, parse) in fields.items():
+            for name, variable in fields.items():
                 if variable.get().strip() != hotkey.label(self._base[name]):
-                    new[name] = parse(variable.get())
+                    new[name] = hotkey.parse_key(variable.get())
             if any(new[name] != self._base[name] for name in fields):
                 hotkey.check_pair(new["hotkey_ptt"] or "", new["hotkey_toggle"] or "")
         except ValueError as exc:
@@ -367,8 +409,12 @@ class SettingsWindow:
             return
         self._end_capture()
         self._answered()
+        now = load_config()
+        for name, editor in (("dictionary", self.dictionary), ("snippets", self.snippets)):
+            editor.merge(now[name], self._base[name])  # was von anderer Seite dazukam, bleibt
+            self._base[name] = now[name]
         try:
-            changes, keys = self._changes(), self._new_keys()
+            changes, keys = self._changes(repair=True), self._new_keys()
             for name, key in keys.items():
                 if not (key.isascii() and key.isprintable()):
                     raise _Problem("erkennung" if name == "mistral" else "glaettung",
@@ -390,6 +436,7 @@ class SettingsWindow:
                       ("Key dorthin senden", lambda: self.save(then, True)))
             return
         self._set_saving(True)
+        self._sent = self._entered()
         old = [name for name in moved if name in keys or name in drop_keys]
         if old:
             self._background(lambda: _take_keys(old), lambda taken: self._store(changes, keys, taken, then), always=True)
@@ -406,7 +453,13 @@ class SettingsWindow:
         """taken: {Anbieter: alter Key}, die schon aus der Ablage genommen sind; None, wenn das nicht ging."""
         if taken is None:
             self._saved_not("Der bisherige Key ließ sich nicht löschen. Es wurde nichts gespeichert.")
-        elif changes and not save_settings(changes):
+            return
+        try:
+            stored = not changes or save_settings(changes)
+        except Exception as exc:  # sonst bliebe es für immer bei "Speichere …"
+            log.error("Speichern gescheitert (%s)", type(exc).__name__)
+            stored = False
+        if not stored:
             text = "Die Einstellungen ließen sich nicht speichern (settings.json), Details in app.log."
             self._background(lambda: _put_keys(taken), lambda _result: self._saved_not(text), always=True)
         elif keys:
@@ -416,11 +469,8 @@ class SettingsWindow:
             self._saved(changes, {}, {}, taken, then)
 
     def _saved(self, changes, keys, stored, taken, then):
+        self._settle()
         self._set_saving(False)
-        self._base = load_config()
-        self._mic_before = self._mic.get()
-        self.dictionary.saved(self._base["dictionary"])
-        self.snippets.saved(self._base["snippets"])
         for name in {*keys, *taken}:
             connection = self._connections[name]
             connection.key_saved = stored.get(name, False)
@@ -439,8 +489,10 @@ class SettingsWindow:
             text += f" Noch offen: {settings_problem()}."
         self._say(text, WARN if settings_problem() or "input_device" in changes else OK)
         then()
+        self._go_on()
 
     def _saved_not(self, text):
+        self._leave_next = None  # erst muss der Fehler zu sehen sein
         self._set_saving(False)
         self._say(text, ERROR)
         self._show_keys()
@@ -448,10 +500,16 @@ class SettingsWindow:
             self._notify(f"Fehler: {text}", "error", 8000)
 
     def _set_saving(self, saving):
-        self.saving = saving
+        self.saving, self._sent = saving, None
         self.save_button.configure(state="disabled" if saving else "normal")
         if saving:
             self._say("Speichere …", MUTED)
+
+    def _go_on(self):
+        """Holt das Schließen nach, das während des Speicherns warten musste."""
+        then, self._leave_next = self._leave_next, None
+        if then:
+            self.leave(then)
 
     # ---- API-Keys und Verbindung ----
 
@@ -470,6 +528,7 @@ class SettingsWindow:
             self._connections[name].key_saved = False
             self._say(f"Key für {self._labels[name]} gelöscht.", OK)
             self._show_keys()
+            self._go_on()
 
         self._ask(f"API-Key für {self._labels[name]} wirklich löschen?", ("Key löschen", delete))
 
@@ -485,25 +544,30 @@ class SettingsWindow:
         """job(Anbieter, cfg, key) im Hintergrund mit dem, was im Fenster steht."""
         name, cfg = self._provider, load_config()
         new = {**cfg, "provider_urls": self._urls(cfg)}
-        key, note = self._connections[name].new_key() or None, ""
-        if key is None and _origin(name, cfg) != _origin(name, new):
-            key = ""  # der gespeicherte gehört zur alten Adresse
-            if self._connections[name].key_saved is not False:
-                note = ". Gefragt wurde ohne Key: Der gespeicherte geht erst an die neue Adresse, wenn du das erlaubst."
+        typed = self._connections[name].new_key()
         self._forget_request()
         request = self._request
         self.test_button.configure(state="disabled")
         self.models_button.configure(state="disabled")
         self.connection_note.configure(text=wait_text, text_color=MUTED)
 
+        def ask():
+            key, note = typed, ""
+            if not typed:
+                stored, key = secrets.server_and_key(name, cfg)
+                if key and _origin(name, stored) != _origin(name, new):  # er gehört zur gespeicherten Adresse
+                    key = ""
+                    note = ". Gefragt wurde ohne Key: Der gespeicherte geht erst an die neue Adresse, wenn du das erlaubst."
+            return job(name, new, key or ""), note
+
         def answered(result):
             if request != self._request:
                 return
             self._forget_request()
-            text, color = done(name, result) if result is not None else ("Fehler, Details in app.log", ERROR)
-            self.connection_note.configure(text=text + note, text_color=color)
+            text, color = ("Fehler, Details in app.log", ERROR) if result is None else done(name, result[0])
+            self.connection_note.configure(text=text + (result[1] if result else ""), text_color=color)
 
-        self._background(lambda: job(name, new, key), answered)
+        self._background(ask, answered)
 
     def _test_connection(self):
         model = self._connections[self._provider].model.get().strip()
@@ -533,7 +597,7 @@ class SettingsWindow:
 
     # ---- Hotkey durch Tastendruck ----
 
-    def _start_capture(self, variable, parse, button):
+    def _start_capture(self, variable, button):
         """Solange gewartet wird, sind die Hotkeys der App durchlässig, sonst käme F8 hier nie an."""
         if self._captured:
             self._end_capture()
@@ -542,7 +606,7 @@ class SettingsWindow:
             self._say("Erst das laufende Diktat beenden.", WARN)
             return
         self._hotkeys.paused = True
-        self._captured, self._key_seen = (variable, parse, button), False
+        self._captured, self._key_seen = (variable, button), False
         button.configure(text="Jetzt drücken …", text_color=WARN)
         self._say("Drück die neue Taste. Esc bricht ab.", MUTED)
         self.win.focus_set()
@@ -554,9 +618,8 @@ class SettingsWindow:
         if self._key_seen or event.keysym.startswith(MODIFIER_KEYS):
             return "break"
         names = [name for name, bit in (("ctrl", CONTROL), ("shift", SHIFT), ("alt", ALT)) if event.state & bit]
-        variable, parse, _button = self._captured
         try:
-            variable.set(hotkey.label(parse("+".join([*names, event.keysym.lower()]))))
+            self._captured[0].set(hotkey.label(hotkey.parse_key("+".join([*names, event.keysym.lower()]))))
         except ValueError as exc:
             self._say(f"{exc}.", ERROR)
             return "break"
@@ -572,7 +635,7 @@ class SettingsWindow:
         if not self._captured:
             return
         self._hotkeys.paused = False
-        self._captured[2].configure(text="Taste drücken", text_color=TEXT)
+        self._captured[1].configure(text="Taste drücken", text_color=TEXT)
         self._captured, self._key_seen = None, False
         self.win.after_cancel(self._capture_job)
 
@@ -657,6 +720,7 @@ class SettingsWindow:
             self._answers.append(self._button(self.buttons, label, action, primary=i == 0))
         for button in self._answers:
             button.pack(side="right", padx=(8, 0))
+        self._fit_status(self._answers)
 
     def _answered(self):
         """Räumt eine offene Rückfrage weg."""
@@ -666,13 +730,18 @@ class SettingsWindow:
                 button.pack_forget()
                 self.win.after(500, button.destroy)  # nicht sofort: Seine Klick-Animation läuft noch
             self.save_button.pack(side="right")
+            self._fit_status([self.save_button])
+
+    def _fit_status(self, buttons):
+        """Der Text bekommt, was die Knöpfe daneben übrig lassen."""
+        self.status.configure(wraplength=FOOTER_WIDTH - 12 - sum(button.cget("width") + 8 for button in buttons))
 
     # ---- Aufbau ----
 
     def _build(self):
         self.win.grid_columnconfigure(1, weight=1)
         self.win.grid_rowconfigure(0, weight=1)
-        nav = ctk.CTkFrame(self.win, width=176, fg_color=SURFACE, corner_radius=0)
+        nav = ctk.CTkFrame(self.win, width=NAV_WIDTH, fg_color=SURFACE, corner_radius=0)
         nav.grid(row=0, column=0, rowspan=2, sticky="ns")
         nav.grid_propagate(False)
         nav.pack_propagate(False)
@@ -703,21 +772,22 @@ class SettingsWindow:
         for other, page in self._pages.items():
             self._nav[other].configure(fg_color=HOVER if other == name else "transparent")
             if other == name:
-                page.grid(row=0, column=1, sticky="nsew", padx=28, pady=(22, 8))
+                page.grid(row=0, column=1, sticky="nsew", padx=MARGIN, pady=(22, 8))
             else:
                 page.grid_forget()
 
     def _build_footer(self):
         footer = ctk.CTkFrame(self.win, fg_color=BG, corner_radius=0)
-        footer.grid(row=1, column=1, sticky="ew", padx=28, pady=(8, 20))
+        footer.grid(row=1, column=1, sticky="ew", padx=MARGIN, pady=(8, 20))
         footer.grid_columnconfigure(0, weight=1)
         tk.Frame(footer, height=1, bg=HOVER).grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 14))
-        self.status = self._note(footer, "", width=330)
+        self.status = self._note(footer, "")
         self.status.grid(row=1, column=0, sticky="w")
         self.buttons = ctk.CTkFrame(footer, fg_color="transparent")
         self.buttons.grid(row=1, column=1, sticky="e", padx=(12, 0))
         self.save_button = self._button(self.buttons, "Speichern", self.save, primary=True)
         self.save_button.pack(side="right")
+        self._fit_status([self.save_button])
 
     def _build_recognition(self, page):
         for value, label, text in (
@@ -777,21 +847,22 @@ class SettingsWindow:
                                          "Geräte stehen auch erst dann in der Liste.")
         self.mic_note.pack(anchor="w", pady=(4, 18))
         self.capture_buttons = {}
-        for name, label, variable, parse, text in (
-                ("hotkey_ptt", "Taste zum Halten", self._ptt, hotkey.parse_ptt,
+        for name, label, variable, text in (
+                ("hotkey_ptt", "Taste zum Halten", self._ptt,
                  "Aufnahme läuft, solange du sie hältst. Leer schaltet sie ab."),
-                ("hotkey_toggle", "Taste zum Umschalten", self._toggle, hotkey.parse_toggle,
-                 "Einmal drücken startet, noch einmal beendet. Auch Kombinationen wie Strg+Umschalt+D.")):
+                ("hotkey_toggle", "Taste zum Umschalten", self._toggle,
+                 "Einmal drücken startet, noch einmal beendet. Leer schaltet sie ab.")):
             self._label(page, label)
             row = ctk.CTkFrame(page, fg_color="transparent")
             row.pack(anchor="w")
             self._entry(row, variable, width=250).pack(side="left")
             button = self._button(row, "Taste drücken", None, width=140)
-            button.configure(command=lambda v=variable, p=parse, b=button: self._start_capture(v, p, b))
+            button.configure(command=lambda v=variable, b=button: self._start_capture(v, b))
             button.pack(side="left", padx=(8, 0))
             self.capture_buttons[name] = button
             self._note(page, text).pack(anchor="w", pady=(4, 14))
-        self._note(page, "Die Tasten gelten sofort nach dem Speichern und sind dann in allen Programmen belegt.").pack(
+        self._note(page, "Möglich sind F1 bis F24. Sie gelten sofort nach dem Speichern und sind dann in allen Programmen "
+                         "belegt. Eine Kombination geht nur über settings.json und kommt auch im aktiven Programm an.").pack(
             anchor="w", pady=(0, 18))
         self._label(page, "Längste Aufnahme in Minuten")
         self._entry(page, self._minutes, width=100).pack(anchor="w")
@@ -1022,8 +1093,28 @@ class _ListEditor:
             self.list.insert("end", self._title(item))
         self._show(0 if self.items else None)
 
-    def saved(self, items):
-        self._before = items
+    def snapshot(self):
+        """Die Einträge, wie sie jetzt dastehen, ohne leere."""
+        self.commit()
+        return copy.deepcopy([item for item in self.items
+                              if item in self._before or any(part.strip() for part in self._shown(item))])
+
+    def merge(self, now, before):
+        """Bringt die Liste auf den Stand now. Was hier seit before geändert wurde, bleibt."""
+        self._before = before
+        mine = self.snapshot()
+        merged = now
+        if mine != before:
+            merged = [item for item in mine if item in now or item not in before]
+            merged += [item for item in now if item not in before and item not in merged]
+        self._before = now
+        if merged != mine:
+            chosen = self.items[self._chosen] if self._chosen is not None else None
+            self.items = copy.deepcopy(merged)
+            self.list.delete(0, "end")
+            for item in self.items:
+                self.list.insert("end", self._title(item))
+            self._show(self.items.index(chosen) if chosen in self.items else 0 if self.items else None)
 
     def new(self):
         self.commit()
@@ -1062,8 +1153,7 @@ class _ListEditor:
 
     def result(self):
         """Die Einträge zum Speichern. _Problem, wenn an einem geänderten etwas fehlt."""
-        self.commit()
-        items = [item for item in self.items if item in self._before or any(part.strip() for part in self._shown(item))]
+        items = self.snapshot()
         for item in items:
             main, other = (part.strip() for part in self._shown(item))
             if item not in self._before and (not main or (self._other == "text" and not other)):

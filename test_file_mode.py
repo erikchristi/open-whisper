@@ -1,6 +1,10 @@
 """app.py --file: eine WAV-Datei durch dieselbe Verarbeitung, ohne alles, was zur laufenden App gehört."""
 
 import importlib
+import io
+import os
+import struct
+import sys
 import tkinter
 import wave
 
@@ -114,3 +118,52 @@ def test_model_failure(rig, run_file, monkeypatch, when):
         rig.asr.fail = RuntimeError("Failed to allocate memory")
     code, out, err = run_file(write_wav(rig.home / "x.wav", speak("hallo"), 16000))
     assert (code, out) == (1, "") and "Fehler: " in err
+
+
+def test_redirected_output_is_utf8(rig, run_file, monkeypatch):
+    """Umgeleitet öffnet Windows die Ausgabe in cp1252, das machte aus Umlauten falsche Zeichen."""
+    out, err = (io.TextIOWrapper(io.BytesIO(), encoding="cp1252") for _stream in range(2))
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", err)
+    rig.settings(polish=True)
+    run_file(write_wav(rig.home / "x.wav", speak("größe öl"), 16000))
+    for stream in (out, err):
+        stream.flush()
+    assert out.buffer.getvalue() == f"größe öl{os.linesep}".encode()
+    assert "ohne Glättung".encode() in err.buffer.getvalue()
+
+
+def change_header(path, riff=None, data=None):
+    """Überschreibt die beiden Längen im Kopf einer WAV-Datei."""
+    raw = bytearray(path.read_bytes())
+    for value, position in ((riff, 4), (data, raw.index(b"data") + 4)):
+        if value is not None:
+            struct.pack_into("<I", raw, position, value)
+    path.write_bytes(raw)
+
+
+def test_truncated_file(rig, run_file):
+    """Der Rest fehlt: Was da ist, wird erkannt, und stderr sagt es."""
+    path = write_wav(rig.home / "x.wav", speak("die rechnung kommt morgen", 48000), 48000, channels=2)
+    path.write_bytes(path.read_bytes()[: 44 + 2 * 48000 * 4 - 1])  # nach zwei Wörtern und mitten in einem Wert
+    code, out, err = run_file(path)
+    assert (code, out) == (0, "die rechnung kommt morgen\n"[:len(out)]) and out.startswith("die rechnung")
+    assert "x.wav ist abgeschnitten" in err
+
+
+@pytest.mark.parametrize("riff, data", [(0, 0), (0xFFFFFFFF, 0xFFFFFFFF), (0x7FFFFFFF, 0x7FFFFFDB), (None, 0)])
+def test_length_unknown_when_header_was_written(rig, run_file, riff, data):
+    """Programme, die in eine Leitung schreiben, kennen die Länge vorher nicht. Der Ton ist trotzdem da."""
+    path = write_wav(rig.home / "x.wav", speak("hallo welt"), 16000)
+    change_header(path, riff, data)
+    code, out, err = run_file(path)
+    assert (code, out) == (0, "hallo welt\n"), err
+    assert "abgeschnitten" not in err
+
+
+def test_empty_sound_with_other_data_behind(rig, run_file):
+    """Kein Ton, dahinter nur Angaben zur Datei: Die sind kein Ton."""
+    path = write_wav(rig.home / "x.wav", np.zeros(0), 16000)
+    path.write_bytes(path.read_bytes() + b"LIST" + struct.pack("<I", 4) + b"INFO")
+    code, out, err = run_file(path)
+    assert (code, out) == (1, "") and "enthält keinen Ton" in err

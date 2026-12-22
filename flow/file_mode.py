@@ -5,7 +5,9 @@ Diktieren, auch Mistral und Glättung. Läuft neben der App: kein Mikrofon, kein
 Fenster, kein Verlauf.
 """
 
+import io
 import logging
+import struct
 import sys
 import wave
 from pathlib import Path
@@ -30,7 +32,7 @@ def run(path):
             stream.reconfigure(encoding="utf-8")
     try:
         cfg = load_config()
-        audio = read_wav(path, cfg["sample_rate"])
+        audio, file_note = read_wav(path, cfg["sample_rate"])
         transcriber = Transcriber(cfg)
         transcriber.load_async()
         result = pipeline.process(audio, cfg, transcriber, window=("", ""))
@@ -38,7 +40,7 @@ def run(path):
         return _fail(exc)
     except Exception as exc:
         return _fail(" ".join(str(exc).split()) or type(exc).__name__)
-    for note in (settings_problem(), result.hint, "" if result.text else "Nichts erkannt"):
+    for note in (file_note, settings_problem(), result.hint, "" if result.text else "Nichts erkannt"):
         if note:
             print(f"Hinweis: {note}", file=sys.stderr)
     if result.text:
@@ -52,10 +54,11 @@ def _fail(reason):
 
 
 def read_wav(path, sample_rate):
-    """Liest eine PCM-WAV-Datei als float32, mono, in dieser Abtastrate."""
+    """Liest eine PCM-WAV-Datei. Ergebnis: (Ton als float32, mono, in dieser Abtastrate; Hinweis oder "")."""
     name = Path(path).name
     try:
-        with wave.open(str(path), "rb") as wav:
+        raw, missing = _with_true_length(Path(path).read_bytes())
+        with wave.open(io.BytesIO(raw), "rb") as wav:
             channels, width, rate = wav.getnchannels(), wav.getsampwidth(), wav.getframerate()
             data = wav.readframes(wav.getnframes())
     except FileNotFoundError:
@@ -74,4 +77,39 @@ def read_wav(path, sample_rate):
         wide = np.zeros((len(data) // width, 4), np.uint8)
         wide[:, 4 - width:] = data.reshape(-1, width)
         audio = wide.view("<i4")[:, 0].astype(np.float32) / 2**31
-    return resample(audio.reshape(-1, channels).mean(axis=1), rate, sample_rate)
+    note = f"{name} ist abgeschnitten, erkannt wird nur der vorhandene Teil" if missing else ""
+    return resample(audio.reshape(-1, channels).mean(axis=1), rate, sample_rate), note
+
+
+UNKNOWN_LENGTH = 0x7FFFF000  # ab hier hat ein Programm die Länge nicht gekannt und einen Höchstwert eingetragen
+
+
+def _with_true_length(raw):
+    """Berichtigt die Längen im Kopf nach dem, was wirklich in der Datei steht. Ergebnis: (Datei, fehlt am
+    Ende etwas?). Programme, die in eine Leitung schreiben, tragen dort 0 oder einen Höchstwert ein."""
+    pos = 12
+    while (chunk := _chunk(raw, pos)) and chunk[0] != b"data":
+        pos += 8 + chunk[1] + chunk[1] % 2
+    if raw[:4] != b"RIFF" or not chunk:
+        return raw, False  # wave.open sagt, was daran nicht stimmt
+    size, there = chunk[1], len(raw) - pos - 8
+    if size == 0 and _only_chunks(raw, pos + 8):
+        there = 0
+    fixed = bytearray(raw)
+    struct.pack_into("<I", fixed, 4, min(len(raw) - 8, 0xFFFFFFFF))
+    struct.pack_into("<I", fixed, pos + 4, min(there, size or there))
+    return fixed, there < size < UNKNOWN_LENGTH
+
+
+def _chunk(raw, pos):
+    """(Name, Länge) des Abschnitts an dieser Stelle, None am Ende der Datei."""
+    return struct.unpack_from("<4sI", raw, pos) if pos + 8 <= len(raw) else None
+
+
+def _only_chunks(raw, pos):
+    """Stehen ab hier nur noch weitere Abschnitte (Titel, Marken), also kein Ton?"""
+    while chunk := _chunk(raw, pos):
+        if not chunk[0].isascii() or not chunk[0].decode("ascii").isprintable():
+            return False
+        pos += 8 + chunk[1] + chunk[1] % 2
+    return pos >= len(raw) and pos <= len(raw) + 1

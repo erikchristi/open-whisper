@@ -87,7 +87,7 @@ def finish_text(raw, cfg, window):
 def _polish(text, cfg, style):
     """Glättet alle Abschnitte. Ergebnis: (Text, Hinweis)."""
     deadline = time.monotonic() + cfg["polish_timeout_seconds"]
-    key = secrets.get_key(cfg["provider"])
+    cfg, key = secrets.server_and_key(cfg["provider"], cfg)
     if not key and cfg["provider"] != "custom":
         return text, NO_KEY
     sections = split_sections(text)

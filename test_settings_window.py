@@ -194,13 +194,24 @@ def test_unreadable_settings_file(rig):
     rig.start()
     window = Window(rig)
 
-    assert "nicht lesbar" in window.status
+    assert "nicht lesbar" in window.status and "Verlauf ist vorsichtshalber aus" in window.status
     assert not window.real._keep_history.get() and not window.real._polish.get()
     window.real._minutes.set("2,5")
     window.save()
     assert "Gespeichert" in window.status
     assert stored(rig) == {"asr": "local", "polish": False, "history": False, "max_seconds": 150}
     assert [p.read_text(encoding="utf-8") for p in rig.data.glob("settings.kaputt-*.json")] == ['{"history": tru']
+
+
+def test_unreadable_file_is_repaired_by_saving(rig):
+    """Auch ohne eine Änderung im Fenster: Speichern macht aus der kaputten Datei wieder eine lesbare."""
+    rig.data.mkdir(parents=True, exist_ok=True)
+    (rig.data / "settings.json").write_text("{kaputt", encoding="utf-8")
+    rig.start()
+    window = Window(rig)
+    assert not window.real.is_dirty()
+    window.save()
+    assert "Gespeichert" in window.status and stored(rig) == {"asr": "local", "polish": False, "history": False}
 
 
 def test_unusual_values_survive_other_changes(rig):
@@ -217,7 +228,270 @@ def test_unusual_values_survive_other_changes(rig):
     assert {name: stored(rig)[name] for name in own} == own
 
 
+def test_second_save_keeps_changes_from_outside(rig):
+    """Nach dem Speichern zeigt das Fenster den Stand der Datei. Ein zweites Speichern dreht nichts zurück."""
+    rig.settings(dictionary=[{"write": "A", "heard": []}], snippets=[{"trigger": "alt", "text": "weg"}], provider="groq")
+    rig.start()
+    window = Window(rig)
+    outside = {"history": False, "polish": False, "asr": "mistral", "provider": "openai", "max_seconds": 600,
+               "models": {"google": "von außen"}, "input_device": "Headset, Windows WASAPI", "hotkey_toggle": "f10",
+               "dictionary": [{"write": "A", "heard": []}, {"write": "Außen", "heard": ["aussen"]}],
+               "snippets": [{"trigger": "neu", "text": "von außen"}]}
+    rig.settings(**outside)
+
+    window.connection("mistral").model.set("eigenes")
+    window.save()
+    assert not window.real.is_dirty()
+    assert window.real._mic.get() == "Headset" and window.real._minutes.get() == "10"
+    window.connection("mistral").model.set("eigenes-2")
+    window.save()
+    assert stored(rig) == {**outside, "models": {"google": "von außen", "mistral": "eigenes-2"}}
+    window.real.close()
+    assert not window.real.visible
+
+
+def test_entries_from_outside_are_merged(rig):
+    """Eigene und fremde Änderungen an derselben Liste: Beide bleiben, Gelöschtes kommt nicht wieder."""
+    word = lambda name: {"write": name, "heard": []}  # noqa: E731
+    rig.settings(dictionary=[word("A"), word("B"), word("C")])
+    rig.start()
+    window = Window(rig)
+    window.real.show_page("woerterbuch")
+    editor = window.real.dictionary
+    window.click("Löschen")  # A
+    window.click("Neu")
+    editor.main.insert(0, "Eigenes")
+    rig.settings(dictionary=[word("A"), word("B"), word("Außen")])  # C ist weg, Außen ist neu
+    window.save()
+    assert [item["write"] for item in stored(rig)["dictionary"]] == ["B", "Eigenes", "Außen"]
+    assert [title.strip() for title in editor.list.get(0, "end")] == ["B", "Eigenes", "Außen"]
+    assert editor.main.get() == "Eigenes" and not window.real.is_dirty()
+
+
+def test_snippet_from_outside_with_same_trigger(rig):
+    """Derselbe Auslöser von außen und im Fenster: Das Fenster zeigt beide und fragt, statt einen zu verlieren."""
+    rig.start()
+    window = Window(rig)
+    window.real.show_page("snippets")
+    window.click("Neu")
+    window.real.snippets.main.insert(0, "gruß")
+    window.real.snippets.other.insert("1.0", "meiner")
+    rig.settings(snippets=[{"trigger": "gruß", "text": "von außen"}])
+    window.save()
+    assert "gibt es zweimal" in window.status
+    assert stored(rig)["snippets"] == [{"trigger": "gruß", "text": "von außen"}]
+    assert window.real.snippets.list.size() == 2
+
+
+def hold_key_storage(rig):
+    """Speichern dauert ab jetzt, bis das gelieferte Event gesetzt ist."""
+    gate, write = threading.Event(), rig.keyring.module.set_password
+    rig.keyring.module.set_password = lambda *args: (gate.wait(20), write(*args))
+    return gate
+
+
+@pytest.mark.parametrize("close", [False, True])
+def test_changes_during_saving_stay_unsaved(window, close):
+    """Während „Speichere …“ geändert: gilt nicht als gespeichert, und X verwirft es nicht still."""
+    gate = hold_key_storage(window.rig)
+    window.connection("mistral").key.set(KEY)
+    window.real._minutes.set("5")
+    window.click("Speichern")
+    assert window.real.saving
+    window.real._mic.set("Headset")
+    window.real._minutes.set("7")
+    window.real.show_page("woerterbuch")
+    window.click("Neu")
+    window.real.dictionary.main.insert(0, "Neues Wort")
+    if close:
+        window.real.close()
+        assert window.real.visible, "X hat die Änderungen verworfen"
+    gate.set()
+    window.rig.wait(lambda: not window.real.saving, "Speichern endet nicht")
+    assert window.real.visible and window.real.is_dirty()
+    assert ("noch nicht gespeichert" in window.status) == close
+    assert stored(window.rig)["max_seconds"] == 300 and "input_device" not in stored(window.rig)
+    if close:
+        window.click("Abbrechen")
+    window.save()
+    saved = stored(window.rig)
+    assert (saved["max_seconds"], saved["input_device"]) == (420, "Headset, Windows WASAPI")
+    assert saved["dictionary"] == [{"write": "Neues Wort", "heard": []}]
+    assert not window.real.is_dirty()
+
+
+def test_closed_and_reopened_during_saving(rig):
+    """Zu und wieder auf, noch bevor die Datei geschrieben ist: Danach zeigt das Fenster das Gespeicherte."""
+    rig.provider("custom", "alter-key")
+    rig.settings(provider="custom", models={"custom": "m"})
+    rig.start()
+    window = Window(rig)
+    gate, delete = threading.Event(), rig.keyring.module.delete_password
+    rig.keyring.module.delete_password = lambda *args: (gate.wait(20), delete(*args))
+    window.connection("custom").url.set("https://neu.example/v1")
+    window.connection("custom").key.set("neuer-key")
+    window.real._minutes.set("5")
+    window.click("Speichern")
+    window.real.close()
+    assert not window.real.visible
+    window.open()
+    assert window.real._minutes.get() == "20" and window.real.saving
+    gate.set()
+    rig.wait(lambda: not window.real.saving, "Speichern endet nicht")
+    assert window.real._minutes.get() == "5" and window.connection("custom").url.get() == "https://neu.example/v1"
+    assert not window.real.is_dirty()
+
+
+def test_text_that_cannot_be_encoded(window):
+    """Ein halbes Emoji lässt sich nicht als UTF-8 schreiben: Das wird gemeldet, und Speichern geht danach wieder."""
+    window.real.show_page("snippets")
+    window.click("Neu")
+    window.real.snippets.items[-1].update(trigger="halb", text="\ud83d")
+    window.real.snippets._show(0)
+    window.save()
+    assert "ließen sich nicht speichern" in window.status and window.real.is_dirty()
+    assert list(window.rig.data.glob("*.tmp")) == []
+    window.click("Löschen")
+    window.real._minutes.set("5")
+    window.save()
+    assert stored(window.rig)["max_seconds"] == 300
+
+
+def test_saving_never_hangs(window, monkeypatch):
+    from flow import settings_window
+
+    monkeypatch.setattr(settings_window, "save_settings", lambda _changes: 1 / 0)
+    window.real._minutes.set("5")
+    window.save()
+    assert "ließen sich nicht speichern" in window.status
+
+
+def test_failed_saving_leaves_no_temporary_file(window, monkeypatch):
+    import os
+
+    def locked(*_args):
+        raise PermissionError("Datei ist gesperrt")
+
+    monkeypatch.setattr(os, "replace", locked)
+    window.real._minutes.set("5")
+    window.save()
+    assert "ließen sich nicht speichern" in window.status
+    assert list(window.rig.data.glob("*.tmp")) == []
+
+
+def test_old_key_returns_after_failed_saving(rig, monkeypatch):
+    """Neue Adresse mit neuem Key, aber settings.json lässt sich nicht schreiben: Alles bleibt beim Alten."""
+    old = rig.provider("custom", "alter-key")
+    rig.settings(provider="custom", models={"custom": "m"})
+    rig.start()
+    window = Window(rig)
+    config = sys.modules["flow.config"]
+
+    def full_disk(*_args):
+        raise OSError("Datenträger voll")
+
+    monkeypatch.setattr(config, "write_json", full_disk)
+    window.connection("custom").url.set("https://neu.example/v1")
+    window.connection("custom").key.set("neuer-key")
+    window.save()
+    assert "ließen sich nicht speichern" in window.status
+    assert rig.keyring.keys == {("open-whisper", "custom"): "alter-key"}, "Der alte Key ist weg"
+    assert stored(rig)["provider_urls"] == {"custom": old.url}
+
+
+def test_unusable_values_are_repaired_by_saving(rig):
+    """„"history": "ja"“: Das Fenster nennt den Wert, fragt beim Schließen nicht und schreibt beim Speichern das Gezeigte."""
+    rig.settings(history="ja", max_seconds="viel", polish=False)
+    rig.start()
+    window = Window(rig)
+    assert "history" in window.status and "max_seconds" in window.status
+    assert not window.real.is_dirty()
+    window.save()
+    assert "Gespeichert" in window.status and "unbrauchbar" not in window.status
+    assert stored(rig) == {"history": False, "max_seconds": 1200, "polish": False}
+
+
+def test_late_key_lookup_does_not_undo_saving(window):
+    """Die Suche nach gespeicherten Keys dauert, inzwischen wird einer gespeichert: Es bleibt bei „gespeichert“."""
+    rig = window.rig
+    window.real.close()
+    started, gate, read = threading.Event(), threading.Event(), rig.keyring.module.get_password
+
+    def slow(service, user):
+        key = read(service, user)
+        if not started.is_set():
+            started.set()
+            gate.wait(20)
+        return key
+
+    rig.keyring.module.get_password = slow
+    rig.click_tray("einstellungen")
+    rig.wait(started.is_set, "Keine Suche nach Keys")
+    window.connection("mistral").key.set(KEY)
+    window.save()
+    gate.set()
+    rig.wait(lambda: window.connection("groq").key_saved is not None, "Die Suche endet nicht")
+    assert window.connection("mistral").key_saved is True
+    assert "Key gespeichert" in window.all_texts()
+
+
 # ---- Schließen ----
+
+def test_answers_from_before_closing_expire(window):
+    """Die Suche nach Keys beginnt, das Fenster geht zu und wieder auf: Es gilt nur die neue Suche."""
+    rig = window.rig
+    window.real.close()
+    gates, read = [], rig.keyring.module.get_password
+
+    def slow(service, user):
+        key = read(service, user)
+        if user == "mistral":
+            gates.append(threading.Event())
+            gates[-1].wait(20)
+        return key
+
+    rig.keyring.module.get_password = slow
+    rig.click_tray("einstellungen")
+    rig.wait(lambda: len(gates) == 1, "Keine Suche nach Keys")
+    window.real.close()
+    rig.set_key("mistral", KEY)
+    rig.click_tray("einstellungen")
+    rig.wait(lambda: len(gates) == 2, "Keine zweite Suche nach Keys")
+    gates[0].set()
+    rig.pass_time(0.3)
+    assert window.connection("mistral").key_saved is None, "Die Antwort von vor dem Schließen zählt noch"
+    gates[1].set()
+    rig.wait(lambda: window.connection("mistral").key_saved, "Der gespeicherte Key fehlt")
+
+
+def test_failed_saving_after_closing_is_shown_in_the_pill(window):
+    rig = window.rig
+    gate = threading.Event()
+    rig.keyring.module.set_password = lambda *_args: gate.wait(20) and None  # behält nichts
+    window.connection("mistral").key.set(KEY)
+    window.click("Speichern")
+    window.real.close()
+    assert not window.real.visible
+    gate.set()
+    rig.wait(lambda: rig.overlay.shows("Fehler: Der Key für Mistral ließ sich nicht speichern"), "Die Pille schweigt")
+    assert not any(KEY in text for text in rig.overlay.texts)
+
+
+def test_quit_waits_for_saving(window, monkeypatch):
+    rig = window.rig
+    gate, stopped = hold_key_storage(rig), []
+    monkeypatch.setattr(rig.app, "quit", lambda: stopped.append(dict(rig.keyring.keys)))
+    window.connection("mistral").key.set(KEY)
+    window.click("Speichern")
+    rig.click_tray("beenden")
+    rig.pass_time(0.4)
+    assert stopped == [], "Beendet, während der Key noch gespeichert wird"
+    gate.set()
+    rig.wait(lambda: stopped, "Die App beendet sich nicht")
+    assert stopped == [{("open-whisper", "mistral"): KEY}]
+    monkeypatch.undo()
+
+
 
 def test_unsaved_changes_are_not_lost_silently(window):
     """Schließen und Beenden fragen nach. Abbrechen lässt alles, wie es war."""
@@ -454,13 +728,10 @@ def test_bad_address_is_rejected(window, url):
 
 @pytest.mark.parametrize("ptt, toggle, message", [
     ("a", "F9", "F1 bis F24"),
-    ("Strg+F8", "F9", "einzelne Taste"),
+    ("F8", "Strg+F9", "einzelne Taste"),
+    ("F8", "Strg+Umschalt+D", "einzelne Taste"),
     ("F8", "Quatsch", "F1 bis F24"),
-    ("F8", "Strg+V", "F1 bis F24"),      # damit fügt die App selbst ein
-    ("F8", "Alt+F4", "F1 bis F24"),
-    ("F8", "Strg+Alt+Q", "F1 bis F24"),  # AltGr+Q ist das @
     ("F7", "f7", "doppelt"),
-    ("F8", "Umschalt+F8", "doppelt"),
     ("", "", "brauchst du"),
 ])
 def test_bad_hotkeys_are_rejected(window, ptt, toggle, message):
@@ -473,29 +744,82 @@ def test_bad_hotkeys_are_rejected(window, ptt, toggle, message):
 
 def test_every_offered_hotkey_exists():
     """Alles, was das Fenster annimmt, kennt auch die echte keyboard-Bibliothek, und keine zwei sind dieselbe Taste."""
-    from flow.hotkey import F_KEYS, LETTERS, MODIFIERS, parse_toggle
+    from flow.hotkey import F_KEYS
 
-    codes = [real_keyboard.key_to_scan_codes(key) for key in (*F_KEYS, *LETTERS, *MODIFIERS)]
+    codes = [real_keyboard.key_to_scan_codes(key) for key in F_KEYS]
     assert len({code for some in codes for code in some}) == sum(map(len, codes))
-    assert parse_toggle(" Umschalt + strg + Leertaste ") == "ctrl+shift+space"
+
+
+def test_window_offers_no_combinations(window):
+    """Kombinationen gibt es nur noch in der Datei. Das Fenster sagt, was dort anders ist."""
+    window.real.show_page("aufnahme")
+    texts = window.all_texts()
+    assert "Strg+" not in texts
+    assert "auch im aktiven Programm an" in texts
+
+
+def test_combination_from_file_survives_and_works(rig):
+    """Eine von Hand eingetragene Kombination steht im Fenster, bleibt beim Speichern und startet Aufnahmen."""
+    rig.settings(hotkey_toggle="ctrl+shift+d")
+    rig.start()
+    window = Window(rig)
+    assert window.real._toggle.get() == "Strg+Umschalt+D" and not window.real.is_dirty()
+    window.real._ptt.set("F7")
+    window.save()
+    assert stored(rig)["hotkey_toggle"] == "ctrl+shift+d"
+    rig.wait(lambda: rig.app.cfg["hotkey_ptt"] == "f7", "Taste nicht übernommen")
+
+    passed = [rig.keys.down(key) for key in ("ctrl", "shift", "d")] + [rig.keys.up(key) for key in ("d", "shift", "ctrl")]
+    assert all(passed), "Die Kombination fehlt im aktiven Programm"
+    rig.wait(lambda: rig.app.state == "recording", "Die Kombination startet keine Aufnahme", timeout=3)
 
 
 def test_new_hotkeys_work_without_restart(window):
     rig = window.rig
-    window.real._toggle.set("Strg+Umschalt+D")
+    window.real._toggle.set("F10")
     window.save()
-    assert stored(rig)["hotkey_toggle"] == "ctrl+shift+d"
-    rig.wait(lambda: rig.app.cfg["hotkey_toggle"] == "ctrl+shift+d", "Taste nicht übernommen")
+    assert stored(rig)["hotkey_toggle"] == "f10"
+    rig.wait(lambda: rig.app.cfg["hotkey_toggle"] == "f10", "Taste nicht übernommen")
 
     assert rig.keys.tap("f9"), "Die alte Taste ist noch belegt"
-    for key in ("ctrl", "shift"):
-        rig.keys.down(key)
-    rig.keys.tap("d")
-    for key in ("ctrl", "shift"):
-        rig.keys.up(key)
+    assert not rig.keys.tap("f10")
     rig.wait(lambda: rig.app.state == "recording", "Die neue Taste startet keine Aufnahme", timeout=3)
     rig.keys.tap("esc")
     rig.wait(lambda: rig.app.state == "idle", "Esc geht nach dem Wechsel nicht mehr", timeout=3)
+
+
+def test_new_hotkeys_wait_for_the_recording(window):
+    """Neue Tasten speichern, während F8 gehalten wird: Die Aufnahme läuft weiter, bis F8 losgelassen wird."""
+    rig = window.rig
+    rig.begin("f8")
+    rig.say("hallo")
+    window.real._ptt.set("F7")
+    window.save()
+    rig.pass_time(0.5)
+    assert rig.app.state == "recording", "Der Tastenwechsel beendet die Aufnahme"
+    rig.say("welt")
+    rig.finish()
+    assert rig.pasted == ["hallo welt"]
+    rig.wait(lambda: rig.app.cfg["hotkey_ptt"] == "f7", "Taste nicht übernommen")
+    assert rig.keys.tap("f8"), "Die alte Taste ist noch belegt"
+
+
+def test_press_in_queue_during_hotkey_change(window):
+    """F8 wird genau beim Tastenwechsel gedrückt und losgelassen: Die Aufnahme darf nicht hängen bleiben."""
+    rig = window.rig
+    window.real._ptt.set("F7")
+    rig.silence(1)
+    rig.app.ui_queue.put(lambda: rig.keys.down("f8"))  # steht vor allem, was der Druck selbst auslöst
+    window.click("Speichern")  # wechselt im Leerlauf sofort
+    rig.app.ui_queue.put(lambda: rig.keys.up("f8"))
+    rig.pass_time(0.5)
+    assert rig.app.state != "recording", "Aufnahme ohne Taste"
+
+    rig.keys.down("f7")  # und andersherum: Druck in der Warteschlange, dann erst der Wechsel
+    rig.app.hotkeys.change("f8", "f9")
+    rig.keys.up("f7")
+    rig.pass_time(0.5)
+    assert rig.app.state != "recording", "Aufnahme ohne Taste"
 
 
 def press(window, keysym, state=0):
@@ -510,13 +834,15 @@ def test_choosing_a_key_by_pressing_it(window):
     window.real.capture_buttons["hotkey_toggle"].invoke()
     press(window, "Control_L")
     press(window, "x")
+    press(window, "F10", state=0x4)  # mit Strg
     assert window.real._toggle.get() == "F9" and "F1 bis F24" in window.status
+    window.real._toggle.set("")
     for _repeat in range(3):
         assert rig.keys.down("f9"), "Die App schnappt dem Fenster die Taste weg"
-        press(window, "F9", state=0x4)
+        press(window, "F9")
     assert rig.keys.up("f9")
     window.real._key_released(None)
-    assert window.real._toggle.get() == "Strg+F9"
+    assert window.real._toggle.get() == "F9"
 
     rig.pass_time(0.1)
     assert rig.app.state == "idle"
@@ -524,6 +850,23 @@ def test_choosing_a_key_by_pressing_it(window):
     rig.wait(lambda: rig.app.state == "recording", "F9 startet nicht", timeout=3)
     window.real.capture_buttons["hotkey_toggle"].invoke()
     assert not rig.app.hotkeys.paused, "Während einer Aufnahme müssen die Tasten gelten"
+
+
+def test_key_still_held_when_choice_times_out(window, monkeypatch):
+    """„Taste drücken“ läuft ab, während F8 noch unten ist: Die Wiederholungen starten keine Aufnahme."""
+    from flow import settings_window
+
+    monkeypatch.setattr(settings_window, "CAPTURE_MS", 100)
+    rig = window.rig
+    window.real.show_page("aufnahme")
+    window.real.capture_buttons["hotkey_ptt"].invoke()
+    rig.keys.down("f8")
+    rig.wait(lambda: not rig.app.hotkeys.paused, "Die Wahl läuft nicht ab")
+    rig.keys.down("f8")
+    rig.pass_time(0.2)
+    assert rig.app.state == "idle", "Tastenwiederholung startet eine Aufnahme"
+    rig.keys.up("f8")
+    assert rig.dictate("hallo", key="f8") == ["hallo"]
 
 
 @pytest.mark.parametrize("leave", ["Esc", "Fenster zu", "anderer Bereich", "Speichern"])

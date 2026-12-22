@@ -19,7 +19,7 @@ import tkinter as tk
 from pathlib import Path
 
 from flow import context, file_mode, hard_exit, hotkey, pipeline, polish, shortcuts
-from flow.config import load_config, save_settings, settings_problem
+from flow.config import history_is_off, load_config, save_settings, settings_problem
 from flow.history import UNPASTED, History
 from flow.hotkey import HotkeyManager
 from flow.injector import copy_text, paste_text
@@ -76,7 +76,7 @@ class App:
             on_cancel=lambda: self.ui(self._cancel),
             is_recording=lambda: self.state == "recording",
         )
-        self.history = History(keep=self.cfg["history"])
+        self.history = History(delete=history_is_off())
         self.tray = Tray(
             on_quit=lambda: self.ui(self._request_quit),
             get_status=lambda: self.status_text,
@@ -354,9 +354,10 @@ class App:
 
         Ohne Nachfrage: einmalig anlegen, in settings.json merken (shortcuts_prompted),
         danach nichts mehr tun. Vorhandene bleiben unberührt. Läuft im Tk-Hauptthread
-        (per root.after eingeplant).
+        (per root.after eingeplant). Stimmt etwas mit den Einstellungen nicht, wartet das bis zu einem
+        späteren Start: Speichern ersetzte sonst eine unlesbare settings.json, ohne dass es jemand will.
         """
-        if self.cfg.get("shortcuts_prompted"):
+        if self.cfg.get("shortcuts_prompted") or settings_problem():
             return
         created = []
         if shortcuts.create_desktop_shortcut():
@@ -419,12 +420,12 @@ class App:
 
     def _save_unfinished(self):
         """Eine Aufnahme, die beim Beenden noch läuft, wartet beim nächsten Start im Tray."""
-        keep = load_config()["history"]
-        if self.state == "recording" and keep:
+        delete = history_is_off()
+        if self.state == "recording" and not delete:
             audio, rate, _problem = self._end_recording()
             if len(audio):
-                self.history.add(audio, rate, keep=True)
-        self.history.close(keep)
+                self.history.add(audio, rate, keep=load_config()["history"])
+        self.history.close(delete)
 
 
 def _short(exc):

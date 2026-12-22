@@ -102,3 +102,58 @@ def test_dpi_is_set_before_first_window(rig, monkeypatch, works):
     monkeypatch.setattr(app, "hard_exit", order.append)
     app.main([])
     assert order == [2, "Fenster", 0]
+
+
+# ---- Gesicherte Aufnahmen bei kaputten Einstellungen ----
+
+def break_settings(rig, how):
+    path = rig.data / "settings.json"
+    if how == "unlesbar":
+        path.write_text('{"history": tru', encoding="utf-8")
+    elif how == "unbrauchbar":
+        rig.settings(history="ja")
+    else:
+        rig.config_path.write_text("{kaputt", encoding="utf-8")
+
+
+@pytest.mark.parametrize("how", ["unlesbar", "unbrauchbar", "config.json"])
+def test_broken_settings_do_not_delete_recordings(rig, how):
+    """Der Verlauf ist dann vorsichtshalber aus. Abgeschaltet hat ihn aber niemand, also bleiben Aufnahmen liegen."""
+    rig.settings(polish=False)
+    rig.start()
+    rig.asr.fail = RuntimeError("kaputt")
+    rig.dictate("die rechnung kommt morgen")
+    rig.asr.fail = None
+    rig.quit()
+    recordings = rig.data / "recordings"
+    assert len(list(recordings.glob("*.wav"))) == 1
+    rig.config(shortcuts_prompted=False)  # wie beim allerersten Start
+    break_settings(rig, how)
+
+    for _start in range(2):  # der zweite Start darf nicht glauben, was der erste geschrieben hat
+        rig.start()
+        rig.pass_time(1)  # so lange, bis die App ihre Verknüpfungen anlegt und sich das merkt
+        rig.begin()
+        rig.say("hallo welt")
+        rig.quit()  # mitten in der Aufnahme
+    assert len(list(recordings.glob("*.wav"))) == 3, "Aufnahmen gelöscht"
+
+
+@pytest.mark.parametrize("where", ["settings.json", "config.json"])
+def test_recordings_go_when_history_is_switched_off(rig, where):
+    rig.settings(polish=False)
+    rig.start()
+    rig.asr.fail = RuntimeError("kaputt")
+    rig.dictate("die rechnung kommt morgen")
+    rig.quit()
+    (rig.settings if where == "settings.json" else rig.config)(history=False)
+    rig.start()
+    assert list((rig.data / "recordings").iterdir()) == []
+
+
+def test_history_with_unwritable_text(rig):
+    """Text, den UTF-8 nicht kennt, hält das Diktat nicht auf und hinterlässt keine halbe Datei."""
+    rig.start()
+    rig.asr.spelling = {"hallo": "hallo\ud83d"}
+    assert rig.dictate("hallo") == ["hallo\ud83d"]
+    assert list(rig.data.glob("*.tmp")) == []
