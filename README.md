@@ -156,7 +156,8 @@ Anzeige sagt „lokal erkannt“ mit dem Grund. Genauso ist es ohne Key oder ohn
 und Versprecher. Aufzählungen wie „erstens, zweitens“ werden eine Liste, „neue Zeile“ und „neuer Absatz“ werden Umbrüche.
 Deine Wortwahl soll bleiben. Weicht die Antwort zu stark vom Gesagten ab, nimmt die App den Text ohne Glättung.
 
-**Beispiel:** Aus „Treffen wir uns um zwei, äh nein, um drei?“ wird „Treffen wir uns um drei?“.
+**Beispiel:** Aus „Treffen wir uns um zwei, äh nein, um drei?“ wird „Treffen wir uns um drei?“. Auch ein Neuanfang klappt: „Der Zug
+kommt um acht. Ach Mist, nochmal von vorne. Der Zug kommt um neun.“ wird zu „Der Zug kommt um neun.“
 
 ![Bereich Glättung mit aufgeklappter Modell-Liste: oben das empfohlene Modell mit Häkchen, darunter weitere Modelle, unten Liste neu laden](docs/bilder/auswahlliste.png)
 
@@ -177,7 +178,7 @@ Deine Wortwahl soll bleiben. Weicht die Antwort zu stark vom Gesagten ab, nimmt 
 | Groq | `openai/gpt-oss-20b` |
 | Google | `gemini-3.5-flash-lite` |
 | DeepSeek | `deepseek-flash` |
-| OpenRouter | `mistralai/ministral-3b-2512` |
+| OpenRouter | `openai/gpt-6-luna` |
 | Eigener Server | keins, den Namen gibst du an |
 
 Dein Key liegt nur in der Windows-Anmeldeinformationsverwaltung, nicht in einer Datei, und wird nicht wieder angezeigt. Mit
@@ -195,7 +196,8 @@ berechnet, zum Beispiel `google/gemma-4-31b-it:free`. Klick eins davon an und sp
 gewählt. Du bezahlst mit deinem Text: Der Betreiber darf ihn in der Regel zum Training nutzen. Diktier damit also nichts
 Vertrauliches. In deinem OpenRouter-Konto musst du das unter Datenschutz erlauben, sonst lehnt OpenRouter das Modell ab. Ohne
 gekauftes Guthaben gehen 50 Anfragen am Tag, ab 10 gekauften Credits 1000 ([Quelle](https://openrouter.ai/docs/faq)). Ein langes
-Diktat braucht mehrere Anfragen. Ist das Tageslimit erreicht, fügt die App deinen Text sofort ungeglättet ein.
+Diktat braucht mehrere Anfragen. Kostenlose Modelle sind oft überlastet, weil sich alle Nutzer ein Kontingent teilen. Dann oder
+beim Tageslimit fügt die App deinen Text sofort ungeglättet ein. Für den Alltag ist ein bezahltes Modell zuverlässiger.
 
 **Eigener Server:** Damit kann auch der Text bei dir bleiben. Läuft zum Beispiel [Ollama](https://ollama.com) auf diesem
 Rechner, wählst du „Eigener Server“, lässt Adresse und Key, wie sie sind, und suchst dir das Modell aus der Liste. Es geht
@@ -317,9 +319,9 @@ Was die Glättung kostet, hängt von Anbieter und Modell ab und steht auf dessen
 beim Anbieter.
 
 OpenRouter schlägt auf die Preise der Modelle nichts auf, nimmt aber beim Aufladen per Karte 5,5 %, mindestens 0,80 $ (Stand
-Dezember 2026, [Quelle](https://openrouter.ai/docs/faq)). Die Vorgabe `mistralai/ministral-3b-2512` kostet dort 0,10 $ je Million
-Tokens, für Eingabe und Ausgabe gleich. Manche Modelle müssen nachdenken und lehnen die erste Anfrage ab. Die App fragt dann
-gleich noch einmal, das dauert etwas länger. Kostenlose Modelle gibt es auch, siehe [Glättung](#text-glätten).
+Dezember 2026, [Quelle](https://openrouter.ai/docs/faq)). Die Vorgabe `openai/gpt-6-luna` kostet dort 0,10 $ je Million
+Tokens Eingabe und 0,50 $ je Million Tokens Ausgabe. Manche Modelle müssen nachdenken und lehnen die erste Anfrage ab. Die App
+fragt dann gleich noch einmal, das dauert etwas länger. Kostenlose Modelle gibt es auch, siehe [Glättung](#text-glätten).
 
 ## Wenn etwas nicht klappt
 
@@ -333,6 +335,7 @@ Die Datei `app.log` im Projektordner enthält alle Meldungen im Einzelnen.
 | **„ohne Glättung“ mit einem anderen Grund** | Der Text ist da, nur ungeglättet. „Verbindung testen“ unter „Glättung“ prüft Key und Modell. Bei „Zeitüberschreitung“ war der Anbieter zu langsam |
 | **„Kein Guthaben oder Tarif beim Anbieter“** | Lade dein Konto beim Anbieter auf oder wähl einen anderen |
 | **„Tageslimit für kostenlose Modelle erreicht“** | Morgen geht es weiter. Sofort hilft ein kostenpflichtiges Modell, auf Dauer Guthaben bei OpenRouter |
+| **„Kostenloses Modell ist gerade überlastet“** | Versuch es später noch einmal oder wähl ein anderes Modell, am zuverlässigsten ein bezahltes |
 | **„Im OpenRouter-Konto nicht erlaubt oder nicht mehr verfügbar“** | Erlaube kostenlose Modelle in den Datenschutz-Einstellungen deines OpenRouter-Kontos oder wähl ein anderes |
 | **„… im OpenRouter-Konto ausgeschlossen“** | Wähl ein anderes Modell oder lockere die Datenschutz-Einstellungen in deinem OpenRouter-Konto. Vielleicht ist auch nur der Modellname falsch oder gerade kein Betreiber frei |
 | **„OpenRouter erst in den Einstellungen bestätigen“** | Öffne „Glättung“, lies den Hinweis, klick auf „Verstanden“ und dann auf „Speichern“ |

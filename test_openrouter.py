@@ -17,7 +17,7 @@ from test_settings_window import Window
 
 KEY = "sk-or-geheim-4711"
 RAW = "heute kommt die rechnung"
-MODEL = "mistralai/ministral-3b-2512"
+MODEL = "openai/gpt-6-luna"
 SECRET = "Wortlaut des Anbieters 4711"  # darf nirgends zu sehen sein
 
 
@@ -605,7 +605,7 @@ def test_long_list_filters_by_parts(rig, router):
         started = time.monotonic()
         box.open(typed=typed)
         slowest = max(slowest, time.monotonic() - started)
-    assert MODEL in box._shown and all("mistral" in name and "3b" in name for name in box._shown)
+    assert "mistralai/ministral-3b-2512" in box._shown and all("mistral" in name and "3b" in name for name in box._shown)
     assert slowest < 0.2, f"Eine Eingabe braucht {slowest:.2f} s"
 
 

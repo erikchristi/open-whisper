@@ -68,7 +68,17 @@ LONG = " ".join(f"Im Kapitel {i} geht es um Dinge, die uns im Alltag begegnen." 
     ("wie spät ist es", "Es ist 15 Uhr."),
     ("der vertrag gilt nicht für bestandskunden", "Der Vertrag gilt für Bestandskunden."),
     ("nein, das geht nicht", "Nein, das geht."),
-], ids=["abgebrochen", "Zahl geaendert", "Frage beantwortet", "nicht verloren", "nein am Anfang"])
+    ("Ich warte nicht auf dich.", "Ich warte auf dich."),
+    ("Wir fangen nicht von vorne an.", "Wir fangen von vorne an."),
+    ("Er nimmt die Entschuldigung nicht an.", "Er nimmt die Entschuldigung an."),
+    ("Ich habe gestern mit dem Vermieter über die Heizung gesprochen. Wir treffen uns um acht, nein, um neun.",
+     "Wir treffen uns um neun."),
+    ("Können wir den Termin mit dem Steuerberater verschieben? Nein, das geht nicht. Er hat keine Zeit.",
+     "Nein, das geht nicht. Er hat keine Zeit."),
+    (LONG.replace(".", "") + " wir treffen uns am montag nein am dienstag", "Wir treffen uns am Dienstag."),
+    (LONG + " Der Zug kommt um acht. Ach Mist, nochmal von vorne. Der Zug kommt um neun.", "Der Zug kommt um neun."),
+], ids=["abgebrochen", "Zahl geaendert", "Frage beantwortet", "nicht verloren", "nein am Anfang", "warten",
+        "von vorne", "Entschuldigung", "Satz davor weg", "Frage davor weg", "ohne Satzzeichen", "Neuanfang am Ende"])
 def test_changed_meaning_is_rejected(rig, spoken, answer):
     """Verfälscht die Antwort das Diktat, gilt der Rohtext, mit Hinweis."""
     text, hint = polished(rig, spoken, answer)
@@ -84,6 +94,15 @@ def test_changed_meaning_is_rejected(rig, spoken, answer):
     ("wir brauchen 3 dinge brot milch und käse", "Wir brauchen 3 Dinge:\n1. Brot\n2. Milch\n3. Käse"),
     ("u s b", "USB"),
     ("okey", "Okay."),
+    ("Der Zug kommt um acht. Ach Mist, nochmal von vorne. Der Zug kommt um neun und ich hole dich ab.",
+     "Der Zug kommt um neun und ich hole dich ab."),
+    ("Die Rechnung geht an die Firma Berger in Köln. Entschuldigung, nee, das war falsch. Die Rechnung geht an "
+     "Frau Berger.", "Die Rechnung geht an Frau Berger."),
+    ("Wir liefern am Montag. Und äh, und Entschuldigung, nee, so war das nicht. Wir liefern am Mittwoch.",
+     "Wir liefern am Mittwoch."),
+    ("Wir liefern am Montag um zehn Uhr. Warte, nochmal neu. Wir liefern am Dienstag.", "Wir liefern am Dienstag."),
+    ("The meeting is on Friday in the big room. Scratch that. The meeting is on Monday.", "The meeting is on Monday."),
+    ("das das ist ist ein ein test test", "Das ist ein Test."),
 ])
 def test_normal_polishing_is_accepted(rig, spoken, answer):
     """Selbstkorrekturen, Ziffern statt Zahlwörter und Listen sind keine Verfälschung."""

@@ -63,7 +63,7 @@ PROVIDERS = {
                          {"temperature": 0, "thinking": {"type": "disabled"}}),
     # https://openrouter.ai/docs/api/reference/overview; reicht den Text an den Betreiber des Modells weiter,
     # davor warnt das Einstellungsfenster. 404 und 503 kommen auch, wenn das Konto des Nutzers Betreiber ausschließt
-    "openrouter": Provider("OpenRouter", "https://openrouter.ai/api/v1", "mistralai/ministral-3b-2512",
+    "openrouter": Provider("OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-6-luna",
                            {"temperature": 0, "reasoning": {"effort": "none"}},
                            problems={404: "Modell unbekannt oder im OpenRouter-Konto ausgeschlossen",
                                      502: "Das Modell ist gerade gestört, versuch es später",
@@ -353,6 +353,7 @@ UNKNOWN_MODEL = re.compile(r"model[^\n]{0,120}(not (found|exist|supported)|(does
                            r"|(invalid|unknown)[ _]model|model_not_found", re.IGNORECASE)
 # "exceeded your current quota" allein genügt nicht: So meldet Google auch zu viele Anfragen
 NO_CREDIT = re.compile(r"insufficient[ _](quota|balance|credit|funds)|credit balance|need a subscription", re.IGNORECASE)
+SHARED_LIMIT = "upstream_provider_shared_pool"  # Kontingent, das sich bei OpenRouter alle Nutzer teilen
 RESET_IN_TEXT = re.compile(r'"X-RateLimit-Reset"\s*:\s*"?(\d{13})\b', re.IGNORECASE)
 RETRY_IN = re.compile(r"retry in (\d{1,5}(?:\.\d+)?) ?s", re.IGNORECASE)  # Google schreibt die Pause in den Text
 
@@ -390,6 +391,8 @@ def _limit_lasts(text, headers):
 
 def _problem(code, text, headers, known):
     """Deutet eine Fehlerantwort. Ihr Text wird nur durchsucht und nie weitergegeben."""
+    if code == 429 and code in known and SHARED_LIMIT in text:
+        return ProviderError("Kostenloses Modell ist gerade überlastet")  # Warten hilft da selten
     if code in known and (code != 429 or _limit_lasts(text, headers)):
         return ProviderError(known[code])
     if code == 402 or NO_CREDIT.search(text):

@@ -239,6 +239,33 @@ def test_day_limit_does_not_wait(rig, router, where):
     assert rig.overlay.shows(f"ohne Glättung: {DAY_OVER}")
 
 
+def crowded(status=429):
+    """So antwortete OpenRouter am 22.12.2026 auf eine einzelne Anfrage: Alle Nutzer teilen sich das Kontingent."""
+    error = {"message": "Provider returned error", "code": 429, "metadata": {
+        "raw": f"{GEMMA} is temporarily rate-limited upstream. {SECRET}", "provider_name": "Google AI Studio",
+        "limit_source": "upstream_provider_shared_pool", "retry_after_seconds": 5}}
+    return status, {"error": error}, {"Retry-After": "5"}
+
+
+@pytest.mark.parametrize("status", [429, 200])
+def test_crowded_free_model_does_not_wait(rig, router, status):
+    router.answer = lambda body: crowded(status)
+    rig.settings(models={"openrouter": GEMMA})
+    rig.start()
+    started = time.monotonic()
+    assert rig.dictate(RAW) == [RAW]
+    assert time.monotonic() - started < 4 and len(router.bodies) == 1
+    assert rig.overlay.shows("ohne Glättung: Kostenloses Modell ist gerade überlastet")
+
+
+def test_crowded_paid_model_waits_as_before(rig, router):
+    router.answer = lambda body: (*crowded()[:2], {}) if len(router.bodies) == 1 else None
+    rig.settings(models={"openrouter": PAID})
+    rig.start()
+    assert rig.dictate(RAW) != [RAW]
+    assert len(router.bodies) == 2
+
+
 @pytest.mark.parametrize("reset", [in_ms(30), in_ms(-3600), "bald", "", "9" * 400, str(round(time.time()) + 5 * 3600)])
 def test_short_limit_waits_as_before(rig, router, reset):
     """Limit je Minute, Unsinn oder Sekunden statt Millisekunden: Das gilt nicht erkennbar für den Tag."""
