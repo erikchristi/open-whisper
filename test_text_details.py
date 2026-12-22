@@ -87,6 +87,30 @@ def test_changed_meaning_is_rejected(rig, spoken, answer):
 
 
 @pytest.mark.parametrize("spoken, answer", [
+    ("Bitte warte nicht auf mich, ich komme später.", "Bitte warte auf mich, ich komme später."),
+    ("So ein Mist, das geht so nicht.", "So ein Mist, das geht so."),
+    ("Ich bitte um Entschuldigung. Ich kann morgen nicht kommen.", "Ich bitte um Entschuldigung. Ich kann morgen kommen."),
+    ("Hallo Frau Weber, Entschuldigung, ich kann morgen nicht kommen.", "Hallo Frau Weber, ich kann morgen kommen."),
+    ("Mach das bitte nochmal neu, aber nicht heute.", "Mach das bitte nochmal neu, aber heute."),
+    ("Ja, so war das nicht gemeint.", "Ja, so war das gemeint."),
+    ("Please do not start over with the draft.", "Please start over with the draft."),
+    ("Der Zug kommt um acht. Mist, nochmal von vorne. Der Zug kommt nicht um neun.", "Der Zug kommt um neun."),
+    ("Das Angebot kostet 500 Euro. Ach übrigens, die Lieferung kommt am Montag.", "Die Lieferung kommt am Montag."),
+    ("Der Kunde hat die Rechnung noch nicht bezahlt. Mist, das wird knapp.", "Mist, das wird knapp."),
+    ("Ich komme heute etwas später ins Büro. Warte bitte auf mich.", "Warte bitte auf mich."),
+    ("Your order was shipped on Monday from our warehouse in Berlin. No further action is required.",
+     "No further action is required."),
+    ("Die Rechnung ist seit gestern bezahlt. Entschuldigung für die späte Antwort.",
+     "Entschuldigung für die späte Antwort."),
+    ("Der Kunde kommt am Montag in das Büro. Das war falsch.", "Das war falsch."),
+])
+def test_everyday_words_are_no_restart(rig, spoken, answer):
+    """Neu angefangen hat nur, wer es in einem eigenen Satz sagt. Sonst darf weder ein "nicht" noch ein Satz fehlen."""
+    text, hint = polished(rig, spoken, answer)
+    assert text == spoken and "ohne Glättung" in hint
+
+
+@pytest.mark.parametrize("spoken, answer", [
     ("am donnerstag ach nee quatsch am freitag", "Am Freitag."),
     ("ich komme nicht am montag nein am dienstag", "Ich komme am Dienstag."),
     ("das kostet zweitausendfünfhundert euro bis 2027", "Das kostet 2.500 Euro bis 2027."),
@@ -100,6 +124,12 @@ def test_changed_meaning_is_rejected(rig, spoken, answer):
      "Frau Berger.", "Die Rechnung geht an Frau Berger."),
     ("Wir liefern am Montag. Und äh, und Entschuldigung, nee, so war das nicht. Wir liefern am Mittwoch.",
      "Wir liefern am Mittwoch."),
+    ("Bitte überweise vierhundert Euro, Entschuldigung, fünfhundert Euro an Herrn Klein.",
+     "Bitte überweise fünfhundert Euro an Herrn Klein."),
+    ("Die Bohrmaschine liegt im Auto. Nee, stimmt nicht, warte, nochmal neu. Die Bohrmaschine liegt im Keller.",
+     "Die Bohrmaschine liegt im Keller."),
+    ("Das war die alte Fassung. Nee warte, ich fange nochmal an. Die neue Fassung ist kürzer. Gefällt sie dir?",
+     "Die neue Fassung ist kürzer. Gefällt sie dir?"),
     ("Wir liefern am Montag um zehn Uhr. Warte, nochmal neu. Wir liefern am Dienstag.", "Wir liefern am Dienstag."),
     ("The meeting is on Friday in the big room. Scratch that. The meeting is on Monday.", "The meeting is on Monday."),
     ("das das ist ist ein ein test test", "Das ist ein Test."),

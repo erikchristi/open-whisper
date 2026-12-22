@@ -129,6 +129,16 @@ def test_loading_shows_no_paid_model(rig, open_page):
     assert "Mit einem API-Key" in "\n".join(window.list_texts)
 
 
+def test_switch_with_open_list_keeps_the_note(rig, open_page):
+    """Ist die Liste schon offen, darf der Knopf keinen leeren Kasten hinterlassen."""
+    rig.set_key("openrouter", None)
+    window = open_page()
+    window.real.model_box.open()
+    for _ in range(2):
+        switch(window)
+        assert window.real.model_box.is_open and "Mit einem API-Key" in "\n".join(window.list_texts)
+
+
 def test_no_free_model_at_all(router, open_page):
     router.models = [{"id": "firma/teuer", "pricing": {"prompt": "1", "completion": "1"}}]
     window = open_page()

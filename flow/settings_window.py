@@ -671,10 +671,13 @@ class SettingsWindow:
         if self.free_button.on and self._needs_consent():
             self.free_button.set(False)
             return
+        was_open = self.model_box.is_open
         self._show_model_note()
         self._show_models(runs=self._listing_runs, note="Lade Modelle …" if self._listing_runs else "")
         if self.free_button.on:
             self.model_box.open()
+        if was_open:
+            self._models_wanted()  # das meldet eine offene Liste nicht noch einmal
 
     def _is_free(self, model):
         connection = self._connections["openrouter"]

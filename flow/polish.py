@@ -196,14 +196,16 @@ def unwrap(reply, text):
 
 # Was beim Glätten verschwinden darf: Fülllaute, Korrekturwörter, diktierte Zeichen und doppelte Wörter
 CORRECTION = ("nein|nee|nö|ach|quatsch|sorry|moment|stopp?|korrektur|korrigiere|vielmehr|besser gesagt|ich meine"
-              "|(?<!die )(?<!eine )(?<!deine )(?<!ihre )(?<!zur )entschuldigung|(?<!der )(?<!den )mist|(?<!ich )warte"
-              "|noch ?mal (?:ganz )?von vorne?|noch ?mal neu|fang\\w* (?:ich )?noch ?mal an|das war falsch|so war das nicht"
-              "|no|wait|i mean|scratch that|start over")
+              "|no|wait|i mean")
 SPOKEN = re.compile(rf"\b({CORRECTION}|äh+m?|öh+m?|h+m+|mhm|uhm?|um|also|so|ja|neue[rn]? (absatz|zeile)"
-                    r"|komma|punkt|doppelpunkt|fragezeichen|ausrufezeichen|(\w+)(?= \3\b))\b")
+                    r"|komma|punkt|doppelpunkt|fragezeichen|ausrufezeichen"
+                    r"|(?<=, )(?:entschuldigung|mist|warte)(?=,)|(\w+)(?= \3\b))\b")
 CORRECTED = re.compile(rf"\w\W+({CORRECTION})\b")  # nicht ganz am Anfang: "Nein, das geht nicht."
-# Beginnt ein Satz so, verwirft er den davor: "Ach Mist, nochmal von vorne."
-RESTART = re.compile(rf"\W*((und|oh?|also|äh+m?|öh+m?|hm+|ja|aber)\W+)*({CORRECTION})\b")
+# Ein Satz, der nur daraus besteht, verwirft den davor: "Ach Mist, nochmal von vorne." Weitere Wörter machen ihn zu Inhalt
+AGAIN = re.compile(r"\b(noch ?mal (ganz )?(von vorne?|neu)|fang\w* (ich )?noch ?mal( neu)? an|(das war )?falsch"
+                   r"|so war das nicht|stimmt nicht|(vergiss|streich) das|scratch that|start over)\b")
+AROUND = re.compile(r"(\W|\b(und|oh?|ach|also|ja|nein|nee|nö|äh+m?|öh+m?|h+m+|mist|entschuldigung|sorry|quatsch|warte|moment"
+                    r"|stopp?|ich|no|wait|uhm?|um|let me)\b)*")
 NEGATION = re.compile(r"\b(nicht|nichts|kein\w*|nie|niemals|not|never|cannot|\w+n['’]t)\b")
 NUMBER_WORD = re.compile(r"\b(null|ein uhr|eins|einund|zwei|zwo|drei|dritt|vier|fünf|sech|sieb|acht(?!ung)|neun|zehn"
                          r"|elf|zwölf|zwanzig|hundert|tausend|erste[nrsm]?\b|halb|(one|two|three|four|five|six|seven|eight|nine|ten)\b)")
@@ -215,35 +217,26 @@ def plausible(text, reply):
     """Ist reply derselbe Text, nur geglättet? Sonst gilt der Rohtext: lieber ungeglättet als verfälscht."""
     text, reply = text.lower(), reply.lower()
     words = re.findall(r"[^\W\d_]+", text)
-    corrected = CORRECTED.search(text)
+    kept = _without_false_starts(text)
+    corrected = CORRECTED.search(kept)
     # Eine Selbstkorrektur darf ein kurzes Diktat auf ein Drittel kürzen, einen langen Text kaum
     least = min(0.7, 0.3 + max(0, len(words) - 8) / 55) if corrected else 0.7
-    least *= _size(SPOKEN.sub(" ", text))
-    if corrected and _kept_rest(text, reply):
-        least = min(least, 0.7 * _size(SPOKEN.sub(" ", _without_false_starts(text))))
     return (
-        least <= _size(reply) <= 1.25 * _size(text) + 15
+        least * _size(SPOKEN.sub(" ", kept)) <= _size(reply) <= 1.25 * _size(text) + 15
         and ("?" in reply or not text.rstrip().endswith("?"))            # Frage beantwortet
         and (PREAMBLE.match(text) or not PREAMBLE.match(reply))          # Einleitung davor
-        and (corrected or NEGATION.search(reply) or not NEGATION.search(text))
+        and (corrected or NEGATION.search(reply) or not NEGATION.search(kept))
         and (NUMBER_WORD.search(text) or not _new_number(reply, text))   # "zwei" darf "2" werden
         and all(_familiar(line, words) for line in [reply, *reply.splitlines()])
     )
 
 
 def _without_false_starts(text):
-    """Das Diktat ohne verworfene Anläufe: ohne "Mist, nochmal von vorne." und den Satz davor. Fragen bleiben."""
-    sentences = SENTENCE_END.split(text)
-    restarts = {i for i, sentence in enumerate(sentences) if i and RESTART.match(sentence)}
-    return " ".join(sentence for i, sentence in enumerate(sentences)
-                    if i not in restarts and (i + 1 not in restarts or sentence.endswith("?")))
-
-
-def _kept_rest(text, reply):
-    """Steht das, was nach der letzten Verbesserung kam, noch in der Antwort?"""
-    last = [match.end() for match in re.finditer(rf"\b({CORRECTION})\b", text)][-1]
-    rest, words = (re.findall(r"[^\W\d_]{3,}", part) for part in (text[last:], reply))
-    return bool(rest) and sum(word in words for word in rest) >= 0.8 * len(rest)
+    """Das Diktat ohne verworfene Anläufe: ohne "Mist, nochmal von vorne." und den Satz davor."""
+    sentences = re.split(r"(?<=[.…!?])\s+", text)
+    restarts = {i for i, sentence in enumerate(sentences[:-1])  # danach muss noch etwas kommen
+                if i and AGAIN.search(sentence) and AROUND.fullmatch(AGAIN.sub(" ", sentence))}
+    return " ".join(sentence for i, sentence in enumerate(sentences) if i not in restarts and i + 1 not in restarts)
 
 
 def _size(text):
