@@ -156,7 +156,8 @@ Anzeige sagt „lokal erkannt“ mit dem Grund. Genauso ist es ohne Key oder ohn
 und Versprecher. Aufzählungen wie „erstens, zweitens“ werden eine Liste, „neue Zeile“ und „neuer Absatz“ werden Umbrüche.
 Deine Wortwahl soll bleiben. Weicht die Antwort zu stark vom Gesagten ab, nimmt die App den Text ohne Glättung.
 
-**Beispiel:** Aus „Treffen wir uns um zwei, äh nein, um drei?“ wird „Treffen wir uns um drei?“.
+**Beispiel:** Aus „Treffen wir uns um zwei, äh nein, um drei?“ wird „Treffen wir uns um drei?“. Auch ein Neuanfang klappt: „Der Zug
+kommt um acht. Ach Mist, nochmal von vorne. Der Zug kommt um neun.“ wird zu „Der Zug kommt um neun.“
 
 ![Bereich Glättung mit aufgeklappter Modell-Liste: oben das empfohlene Modell mit Häkchen, darunter weitere Modelle, unten Liste neu laden](docs/bilder/auswahlliste.png)
 
@@ -177,7 +178,7 @@ Deine Wortwahl soll bleiben. Weicht die Antwort zu stark vom Gesagten ab, nimmt 
 | Groq | `openai/gpt-oss-20b` |
 | Google | `gemini-3.5-flash-lite` |
 | DeepSeek | `deepseek-flash` |
-| OpenRouter | `mistralai/ministral-3b-2512` |
+| OpenRouter | `openai/gpt-6-luna` |
 | Eigener Server | keins, den Namen gibst du an |
 
 Dein Key liegt nur in der Windows-Anmeldeinformationsverwaltung, nicht in einer Datei, und wird nicht wieder angezeigt. Mit
@@ -310,8 +311,8 @@ Was die Glättung kostet, hängt von Anbieter und Modell ab und steht auf dessen
 beim Anbieter.
 
 OpenRouter schlägt auf die Preise der Modelle nichts auf, nimmt aber beim Aufladen per Karte 5,5 %, mindestens 0,80 $ (Stand
-Dezember 2026, [Quelle](https://openrouter.ai/docs/faq)). Die Vorgabe `mistralai/ministral-3b-2512` kostet dort 0,10 $ je Million
-Tokens, für Eingabe und Ausgabe gleich. Manche Modelle müssen nachdenken und lehnen die erste Anfrage ab. Die App fragt dann
+Dezember 2026, [Quelle](https://openrouter.ai/docs/faq)). Die Vorgabe `openai/gpt-6-luna` kostet dort 0,10 $ je Million
+Tokens Eingabe und 0,50 $ je Million Tokens Ausgabe. Manche Modelle müssen nachdenken und lehnen die erste Anfrage ab. Die App fragt dann
 gleich noch einmal, das dauert etwas länger.
 
 ## Wenn etwas nicht klappt

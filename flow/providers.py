@@ -61,7 +61,7 @@ PROVIDERS = {
                          {"temperature": 0, "thinking": {"type": "disabled"}}),
     # https://openrouter.ai/docs/api/reference/overview; reicht den Text an den Betreiber des Modells weiter,
     # davor warnt das Einstellungsfenster. 404 und 503 kommen auch, wenn das Konto des Nutzers Betreiber ausschließt
-    "openrouter": Provider("OpenRouter", "https://openrouter.ai/api/v1", "mistralai/ministral-3b-2512",
+    "openrouter": Provider("OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-6-luna",
                            {"temperature": 0, "reasoning": {"effort": "none"}},
                            problems={404: "Modell unbekannt oder im OpenRouter-Konto ausgeschlossen",
                                      502: "Das Modell ist gerade gestört, versuch es später",
