@@ -670,6 +670,24 @@ def run_einstellungen(out):
     window.show_page("glaettung")
     shot("glaettung_key_gespeichert")
 
+    # Neue Adresse, der gespeicherte Key gehört aber zur alten: Rückfrage mit drei Knöpfen
+    window._connections["custom"].url.set("https://neu.example/v1")
+    click("Speichern")
+    run(seconds=0.2)
+    left = window.status.winfo_rootx() + window.status.winfo_reqwidth()
+    buttons = sorted(window._answers, key=lambda button: button.winfo_rootx())
+    fits = left <= buttons[0].winfo_rootx() and buttons[-1].winfo_rootx() + buttons[-1].winfo_width() <= (
+        window.win.winfo_rootx() + window.win.winfo_width())
+    check("neue Adresse: Rückfrage mit drei Knöpfen, alles hat Platz",
+          [b.cget("text") for b in buttons] == ["Key löschen", "Key dorthin senden", "Abbrechen"] and fits, status())
+    shot("adresse_rueckfrage")
+    click("Abbrechen")
+    saved = json.loads(settings_file.read_text(encoding="utf-8"))
+    check("Abbrechen lässt Key und Adresse, wie sie waren",
+          saved["provider_urls"] == {"custom": server.url} and len(MemoryKeyring.keys) == 1 and len(server.seen) == 3,
+          f"{len(server.seen)} Anfragen")
+    window._connections["custom"].url.set(server.url)
+
     # Diktieren in ein Feld des Fensters, mit der neuen Taste
     window.show_page("woerterbuch")
     click("Neu")

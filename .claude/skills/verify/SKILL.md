@@ -165,7 +165,8 @@ Erwartet: nur `[OK]`, zuletzt `OK: alle Fälle wie erwartet`, `exit=0`. Fehlerf�
 `unlesbare settings.json wird gemeldet`.
 
 Danach mit Read ansehen und zeigen, in `C:\Temp\ow-verify\out`: `einstellungen_*.png`, je Bereich eins, dazu
-`einstellungen_glaettung_key_abgelehnt.png`, `einstellungen_rueckfrage.png`, `einstellungen_datei_unlesbar.png` und je
+`einstellungen_glaettung_key_abgelehnt.png`, `einstellungen_adresse_rueckfrage.png` (drei Knöpfe neben dem Text),
+`einstellungen_rueckfrage.png`, `einstellungen_datei_unlesbar.png` und je
 Bereich `einstellungen_150_*.png` (Bildschirm mit 150 %). Auf abgeschnittenen Text, Kontrast und Abstände achten.
 
 ## Geändert -> ausführen

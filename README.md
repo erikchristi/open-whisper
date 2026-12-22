@@ -129,6 +129,10 @@ Diktat, nur ein anderes Mikrofon braucht einen Neustart der App.
 Windows-Anmeldeinformationsverwaltung, nicht in einer Datei, und wird nicht mehr angezeigt. Änderst du die Adresse
 eines Servers, fragt das Fenster, ob der gespeicherte Key dorthin gehen darf.
 
+**Tasten:** Im Fenster wählst du einzelne Tasten von F1 bis F24. Kombinationen wie `ctrl+shift+d` gehen nur für
+`hotkey_toggle` in `settings.json` (siehe unten). Die App hört sie mit, fängt sie aber nicht ab: Sie kommen auch im
+aktiven Programm an.
+
 ## Eine Datei erkennen
 
 ```
@@ -137,7 +141,7 @@ eines Servers, fragt das Fenster, ob der gespeicherte Key dorthin gehen darf.
 
 Gibt den Text auf stdout aus, Hinweise und Fehler auf stderr. Es gelten deine Einstellungen, auch Mistral und
 Glättung. Das geht neben der laufenden App und schreibt nichts in den Verlauf. Gebraucht wird eine unkomprimierte
-WAV-Datei (PCM). Bei Fehlern ist der Exit-Code ungleich 0.
+WAV-Datei (PCM). Fehlt ihr Ende, wird der vorhandene Teil erkannt und stderr sagt es. Bei Fehlern ist der Exit-Code ungleich 0.
 
 ## Konfiguration als Datei
 
@@ -152,12 +156,14 @@ Die App liest beide Dateien vor jedem Diktat neu. Nur Tasten, Mikrofon, Vorlauf 
 wenn du sie in der Datei änderst.
 
 Ist eine der Dateien unlesbar, meldet die Pille das nach dem Diktat. Bis dahin gilt der letzte lesbare
-Stand von `settings.json`; ohne den bleibt der Verlauf aus.
+Stand von `settings.json`; ohne den bleiben Verlauf und Glättung aus. Gesicherte Aufnahmen löscht die App nur, wenn du
+den Verlauf selbst abgeschaltet hast. Unbrauchbare Werte nennt das Einstellungsfenster, Speichern ersetzt sie durch die
+dort gezeigten.
 
 | Option | Voreinstellung | Bedeutung |
 |---|---|---|
 | `hotkey_ptt` | `"f8"` | Push-to-talk-Taste (halten); leerer Wert `""` deaktiviert sie |
-| `hotkey_toggle` | `"f9"` | Umschalt-Taste; leerer Wert `""` deaktiviert sie |
+| `hotkey_toggle` | `"f9"` | Umschalt-Taste; leerer Wert `""` deaktiviert sie. Auch Kombinationen, zum Beispiel `"ctrl+shift+d"`, die kommen dann zusätzlich im aktiven Programm an |
 | `device` | `"auto"` | `auto` (nutzt GPU, sonst CPU), `cuda` oder `cpu` |
 | `model` | `"nemo-parakeet-tdt-0.6b-v3"` | Modellname für onnx-asr (die Sprache wird automatisch erkannt) |
 | `quantization_gpu` / `quantization_cpu` | `null` / `"int8"` | Quantisierung je nach Gerät (`null` steht für volle Genauigkeit) |
