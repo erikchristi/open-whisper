@@ -126,9 +126,18 @@ Für eine eigene Änderung den passenden Fehlerfall ergänzen, nicht nur diese w
 cd /c/Temp/ow-verify && .venv/Scripts/python.exe .claude/skills/verify/verify_app.py overlay out; echo "exit=$?"
 ```
 
-Danach `C:\Temp\ow-verify\out\overlay_alle.png` mit Read ansehen und zeigen (alle Zustände doppelt groß,
-Einzelbilder als `overlay_*.png`). Erwartet: `exit=0`, `nach hide() ausgeblendet`. Der Fehlerfall
-`fehler_ueberlang` meldet heute `BEKANNT: breiter als der Bildschirm`, weil die Pille nicht kürzt.
+Dauert knapp 1 Minute. Durchläuft alle Zustände bei 100, 125, 150 und 200 % und einmal im Ersatzfenster
+(`UpdateLayeredWindow` scheitert absichtlich). Danach in `C:\Temp\ow-verify\out` mit Read ansehen und zeigen:
+`overlay_alle_100.png`, `overlay_alle_200.png`, `overlay_alle_ersatz.png` (je links auf Weiß, rechts auf
+Dunkel) und `overlay_kanten.png` (vierfach vergrößert, Kanten müssen weich auslaufen).
+
+Erwartet: `OK: alle Zustände wie erwartet`, `exit=0`. Der Befehl prüft selbst, dass die Pille im Bild bleibt,
+Klicks und Fokus ablehnt, nach der Zeitwarnung zur Aufnahme zurückkehrt und nach `hide()` verschwindet.
+Fehlerfälle: `fehler_ueberlang` (zwei Zeilen, in der Mitte gekürzt, „erneut versuchen“ lesbar) und der
+Durchlauf im Ersatzfenster.
+
+Die Bilder sind das, was die Pille an Windows übergibt: Fenster mit Transparenz je Pixel lassen sich auf
+dem unsichtbaren Desktop nicht abfotografieren. Nur das Ersatzfenster ist echt fotografiert.
 
 ## Geändert -> ausführen
 
@@ -137,7 +146,7 @@ Einzelbilder als `overlay_*.png`). Erwartet: `exit=0`, `nach hide() ausgeblendet
 | `flow/recorder.py` | `test_recorder.py`, `test_pipeline.py` (Resampling), `diktat` | `stille`, `nur_angetippt`; `start` meldet Gerät 9999 in `out/app.log` und läuft weiter |
 | `flow/transcriber.py` | `test_pipeline.py`, `diktat` | falscher Modellname |
 | `flow/config.py`, `config.json` | `start`, dazu Block "Config" | kaputte Datei |
-| `flow/overlay.py` | `overlay`, `diktat` | `fehler_ueberlang` |
+| `flow/overlay.py` | `overlay`, `diktat` | `fehler_ueberlang`, Ersatzfenster |
 | `app.py` | `diktat`, `start` | `diktat --modell gibt-es-nicht`, Zweitstart |
 | `flow/hotkey.py` | `diktat` (Tasten aus `config.json` des Klons, leer = F8/F9) | `nur_angetippt` |
 | `flow/injector.py` | `diktat`, einmal mit `"paste_method": "type"` in der `config.json` des Klons | `stille`: nichts eingefügt, Zwischenablage unverändert |
@@ -192,7 +201,9 @@ Erwartet: beide Zahlen 0. Sonst genau diese Verknüpfung oder PID entfernen, kei
 - echtes Strg+V in fremde Programme: Zwischenablage und Tastendruck sind in `diktat` Attrappen, weil die
   Zwischenablage für die ganze Sitzung gilt
 - ob Windows einen physischen Tastendruck an den Hook liefert: `diktat` setzt direkt dahinter an
-- Tray-Icon und Menü, GPU/CUDA, Transparenz und Einblenden der Pille auf dem sichtbaren Desktop
+- Tray-Icon und Menü, GPU/CUDA
+- Transparenz und Einblenden der Pille auf dem sichtbaren Desktop, echte Bildschirme mit 125 % und mehr,
+  mehrere Bildschirme (die Skalierung ist in `overlay` nachgestellt)
 - Erkennungsqualität: TTS spricht sauberer als ein Mensch, ein Satz ist keine Messung
 
 Tk braucht eine angemeldete Windows-Sitzung. Sichtbar sein muss nichts; gesperrter Bildschirm, SSH und
