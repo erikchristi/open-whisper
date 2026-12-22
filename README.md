@@ -174,10 +174,17 @@ Deine Wortwahl soll bleiben. Weicht die Antwort zu stark vom Gesagten ab, nimmt 
 | Groq | `openai/gpt-oss-20b` |
 | Google | `gemini-3.5-flash-lite` |
 | DeepSeek | `deepseek-flash` |
+| OpenRouter | `mistralai/ministral-3b-2512` |
 | Eigener Server | keins, den Namen gibst du an |
 
 Dein Key liegt nur in der Windows-Anmeldeinformationsverwaltung, nicht in einer Datei, und wird nicht wieder angezeigt. Mit
 „Key löschen“ entfernst du ihn.
+
+**OpenRouter:** Ein Konto und ein Key für Hunderte Modelle verschiedener Firmen. In der Liste hilft Tippen: „mistral 3b“ zeigt
+nur Namen, in denen beides vorkommt. OpenRouter gibt deinen Text an den Betreiber des Modells weiter. Darauf weist dich das
+Fenster hin, wenn du OpenRouter zum ersten Mal wählst. Bevor du auf „Verstanden“ klickst, fragt das Fenster dort nichts ab. Die
+Modell-Liste kommt auch mit falschem Key, ob er stimmt, zeigt erst „Verbindung testen“. OpenRouter glättet nur, die Erkennung
+läuft weiter auf deinem Rechner oder bei Mistral.
 
 **Eigener Server:** Damit kann auch der Text bei dir bleiben. Läuft zum Beispiel [Ollama](https://ollama.com) auf diesem
 Rechner, wählst du „Eigener Server“, lässt Adresse und Key, wie sie sind, und suchst dir das Modell aus der Liste. Es geht
@@ -280,8 +287,13 @@ Hinweise und Fehler gehen nach stderr, und bei einem Fehler ist der Exit-Code un
 | Erkennung „Auf diesem Rechner“ (Voreinstellung) | Tonaufnahme und Text | nichts |
 | Erkennung „Mistral“ | | Tonaufnahme und die Schreibweisen aus deinem Wörterbuch, an Mistral |
 | Glättung (eingeschaltet, arbeitet aber erst mit Key oder eigenem Server) | Tonaufnahme, Snippet-Texte, Fenstertitel | der erkannte Text, die Schreibweisen aus deinem Wörterbuch und „Mail“, „Chat“, „Code“ oder „Sonstiges“, an den gewählten Anbieter |
+| Glättung mit OpenRouter | dasselbe | dasselbe, an OpenRouter und von dort an den Betreiber des gewählten Modells |
 | Verlauf und gesicherte Aufnahmen | in `%APPDATA%\open-whisper` | nichts |
 | API-Keys | in der Windows-Anmeldeinformationsverwaltung | nur an den Anbieter, zu dem sie gehören |
+
+Je nach Betreiber kann dein Text bei OpenRouter-Modellen gespeichert oder zum Training genutzt werden. Die App schränkt das nicht
+ein. Das geht in den Datenschutz-Einstellungen deines OpenRouter-Kontos. Schließt du dort Betreiber aus, kann ein Modell
+wegfallen, dann meldet die App „im OpenRouter-Konto ausgeschlossen“ und fügt den Text ungeglättet ein.
 
 Wählst du den eigenen Server mit Ollama auf diesem Rechner, bleibt auch bei der Glättung alles hier. Beim ersten Start lädt
 die App das Sprachmodell von Hugging Face. Öffnest du die Modell-Liste, tippst ins Modellfeld oder testest die Verbindung, fragt
@@ -292,6 +304,11 @@ sie den gewählten Anbieter mit deinem Key.
 Die Erkennung auf deinem Rechner kostet nichts. Mistral nennt für die Erkennung auf seiner Preisseite 0,0035 $ je Minute Ton.
 Was die Glättung kostet, hängt von Anbieter und Modell ab und steht auf dessen Preisseite. Abgerechnet wird über dein Konto
 beim Anbieter.
+
+OpenRouter schlägt auf die Preise der Modelle nichts auf, nimmt aber beim Aufladen per Karte 5,5 %, mindestens 0,80 $ (Stand
+Dezember 2026, [Quelle](https://openrouter.ai/docs/faq)). Die Vorgabe `mistralai/ministral-3b-2512` kostet dort 0,10 $ je Million
+Tokens, für Eingabe und Ausgabe gleich. Manche Modelle müssen nachdenken und lehnen die erste Anfrage ab. Die App fragt dann
+gleich noch einmal, das dauert etwas länger.
 
 ## Wenn etwas nicht klappt
 
@@ -304,6 +321,7 @@ Die Datei `app.log` im Projektordner enthält alle Meldungen im Einzelnen.
 | **„ohne Glättung: API-Key fehlt“** | Trag unter „Glättung“ einen Key ein oder schalte die Glättung aus |
 | **„ohne Glättung“ mit einem anderen Grund** | Der Text ist da, nur ungeglättet. „Verbindung testen“ unter „Glättung“ prüft Key und Modell. Bei „Zeitüberschreitung“ war der Anbieter zu langsam |
 | **„Kein Guthaben oder Tarif beim Anbieter“** | Lade dein Konto beim Anbieter auf oder wähl einen anderen |
+| **„… im OpenRouter-Konto ausgeschlossen“** | Wähl ein anderes Modell oder lockere die Datenschutz-Einstellungen in deinem OpenRouter-Konto. Vielleicht ist auch nur der Modellname falsch oder gerade kein Betreiber frei |
 | **„API-Key abgelehnt“** | Der Key stimmt nicht oder gehört zu einem anderen Anbieter. Erzeuge einen neuen und trag ihn ein |
 | **Die Balken bewegen sich nicht** | Die App hört das falsche Mikrofon. Wähl es unter „Aufnahme“ und starte die App neu. In `app.log` steht „Mikrofon-Stream aktiv“, wenn Ton ankommt |
 | **„Mikrofon-Fehler“** | Prüf, ob das Mikrofon angesteckt ist und ob Windows Desktop-Apps den Zugriff darauf erlaubt. Danach die App neu starten |
@@ -338,7 +356,8 @@ Die App liest beide Dateien vor jedem Diktat neu. Nur `hotkey_*`, `input_device`
 | `asr_timeout_seconds` | `60` | so lange wartet die App auf Mistral, dann erkennt sie selbst |
 | `polish` | `true` | Glättung an oder aus |
 | `polish_timeout_seconds` | `20` | so lange wartet die App auf die Glättung, dann gilt der ungeglättete Text |
-| `provider` | `"mistral"` | `mistral`, `openai`, `groq`, `google`, `deepseek` oder `custom` (eigener Server) |
+| `provider` | `"mistral"` | `mistral`, `openai`, `groq`, `google`, `deepseek`, `openrouter` oder `custom` (eigener Server) |
+| `openrouter_accepted` | `false` | `true`, sobald du den Hinweis zu OpenRouter bestätigt und gespeichert hast. Dann erscheint er nicht mehr |
 | `models` | `{}` | Modell je Anbieter, zum Beispiel `{"groq": "openai/gpt-oss-20b"}` |
 | `provider_urls` | `{}` | Adresse je Anbieter, zum Beispiel `{"custom": "http://127.0.0.1:11434/v1"}` |
 | `dictionary` | `[]` | `[{"write": "Logikfusion", "heard": ["logik fusion"]}]` |
