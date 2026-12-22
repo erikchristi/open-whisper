@@ -1,218 +1,388 @@
-# Lokales Diktat
+# Open Whisper
 
-Eine lokale Alternative zu [Wispr Flow](https://wisprflow.ai) für Windows. Du drückst einen
-Hotkey, sprichst, und der Text erscheint an der Cursorposition, egal in welcher Anwendung
-(Editor, Browser, Mail, Chat und so weiter). Die Spracherkennung läuft normalerweise **auf deinem Rechner** mit
-NVIDIAs [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) über
-[onnx-asr](https://github.com/istupakov/onnx-asr). Das Modell versteht 25 europäische Sprachen
-(darunter Deutsch und Englisch) und erkennt die Sprache automatisch.
+Open Whisper schreibt für dich mit. Du hältst eine Taste, sprichst, und der Text steht dort, wo dein Cursor ist: in der
+Mail, im Chat, im Browser, im Editor. Die Spracherkennung läuft auf deinem Windows-Rechner und kostet nichts. Auf Wunsch
+setzt ein Anbieter deiner Wahl danach Satzzeichen und streicht „äh“ und Versprecher.
 
-Auf Wunsch glättet ein Cloud-Anbieter deiner Wahl den erkannten Text (Satzzeichen, „äh“, Versprecher), und auf
-Wunsch übernimmt Mistral auch die Erkennung. Beides braucht einen eigenen API-Key. Ohne Key bleibt alles lokal.
+![Die Anzeige am unteren Bildschirmrand in vier Zuständen: Aufnahme mit Pegel und Zeit, Transkribiere, Eingefügt, Nichts erkannt](docs/bilder/pille.png)
 
-## Was auf deinem Rechner bleibt und was nicht
+**Inhalt:** [Installieren und starten](#installieren-und-starten) · [Dein erstes Diktat](#dein-erstes-diktat) ·
+[Funktionen](#funktionen) · [Datenschutz](#datenschutz) · [Kosten](#kosten) · [Wenn etwas nicht klappt](#wenn-etwas-nicht-klappt) ·
+[Alle Einstellungen als Datei](#alle-einstellungen-als-datei) · [Entwickeln und prüfen](#entwickeln-und-prüfen) · [Lizenz](#lizenz)
 
-| | Bleibt hier | Geht hinaus |
-|---|---|---|
-| Erkennung „Auf diesem Rechner“ (Voreinstellung) | Tonaufnahme und Text | nichts |
-| Erkennung „Mistral“ | | die Tonaufnahme und die Schreibweisen aus deinem Wörterbuch, an Mistral. Fällt Mistral aus oder fehlt der Key, wird dieselbe Aufnahme lokal erkannt |
-| Glättung (eingeschaltet, arbeitet aber erst mit Key oder eigenem Server) | Tonaufnahme, Snippet-Texte, Fenstertitel | der erkannte Text, die Schreibweisen aus deinem Wörterbuch und die Art der Anwendung (Mail, Chat, Code, Sonstiges), an den gewählten Anbieter |
-| Verlauf und gesicherte Aufnahmen | in `%APPDATA%\open-whisper` | nichts |
-| API-Keys | in der Windows-Anmeldeinformationsverwaltung | nur an den Anbieter, zu dem sie gehören |
+## Was du brauchst
 
-Wählst du bei der Glättung „Eigener Server“ und lässt die Adresse auf Ollama stehen, bleibt auch der Text auf deinem
-Rechner. Beim ersten Start lädt die App außerdem das Sprachmodell von Hugging Face.
-
-**Kosten:** Die lokale Erkennung kostet nichts. Mistral nennt für die Erkennung auf seiner Preisseite 0,0035 $ je
-Minute Ton. Was die Glättung kostet, hängt von Anbieter und Modell ab und steht auf dessen Preisseite.
-
-## Systemanforderungen
-
-| Bereich | Anforderung |
+| | |
 |---|---|
-| Betriebssystem | Windows 10 oder Windows 11 (64 Bit) |
-| Python | Version 3.10 oder neuer ([python.org](https://www.python.org/downloads/)) |
-| Arbeitsspeicher | mindestens 8 GB RAM |
-| Festplatte | ca. 1 GB frei für den CPU-Betrieb, ca. 6 GB mit GPU-Unterstützung (Sprachmodell plus CUDA-Bibliotheken) |
-| Mikrofon | ein beliebiges Eingabegerät (eingebautes Notebook-Mikrofon reicht) |
-| Grafikkarte | optional, aber empfohlen: NVIDIA-GPU mit CUDA-Unterstützung. Ohne GPU läuft die App auf der CPU, dann etwas langsamer |
-| Internet | für den ersten Start, um das Sprachmodell zu laden. Danach nur für Glättung und Mistral-Erkennung |
+| Windows | 10 oder 11, 64 Bit |
+| Python | 3.10 oder neuer |
+| Arbeitsspeicher | mindestens 8 GB |
+| Freier Platz | etwa 1 GB, mit Grafikkarte von NVIDIA etwa 6 GB |
+| Mikrofon | irgendeins, das eingebaute im Notebook reicht |
+| Grafikkarte | nicht nötig. Mit einer von NVIDIA (ab RTX 20xx) geht die Erkennung schneller |
+| Internet | für die Installation und den ersten Start. Danach nur für Glättung und Mistral-Erkennung |
 
-Getestet wurde die App unter Windows 11 mit Python 3.14 und einer NVIDIA RTX 2060. Andere
-Konfigurationen funktionieren ebenfalls, sofern die obigen Punkte erfüllt sind.
+Getestet unter Windows 11 mit Python 3.14 und einer NVIDIA RTX 2060.
 
-## Schnellstart in vier Schritten
+## Installieren und starten
 
-Wenn du wenig Erfahrung mit Python hast, folge einfach dieser Reihenfolge. Alle Pakete landen in
-einer eigenen virtuellen Umgebung (`.venv` im Projektordner), dein System-Python bleibt unberührt.
+**1. Python installieren.** Lade es von [python.org](https://www.python.org/downloads/) und setze bei der Installation das
+Häkchen bei **„Add Python to PATH“**. Zur Kontrolle öffnest du im Startmenü „PowerShell“ und tippst `python --version`. Es
+muss eine Versionsnummer erscheinen.
 
-**1. Python installieren.** Lade Python von [python.org](https://www.python.org/downloads/) und
-setze bei der Installation das Häkchen bei **"Add Python to PATH"**. Prüfe danach in der
-Eingabeaufforderung (PowerShell), ob es funktioniert:
-
-```
-python --version
-```
-
-**2. Projekt herunterladen.** Lade dieses Repository als ZIP herunter und entpacke es, oder klone
-es mit Git:
+**2. Open Whisper herunterladen.** Klick auf der GitHub-Seite des Projekts auf „Code“, dann auf „Download ZIP“, und entpacke
+die Datei. Nimm einen Ordner mit kurzem Pfad, zum Beispiel `C:\Tools\open-whisper`. Bei sehr langen Pfaden scheitert die
+Installation an einer Grenze von Windows (260 Zeichen). Mit Git geht es so:
 
 ```
 git clone https://github.com/erikchristi/open-whisper.git
-cd open-whisper
 ```
 
-Lege den Ordner möglichst an einen kurzen Pfad (zum Beispiel `C:\Tools\open-whisper`). Sehr lange
-Pfade stoßen an die 260-Zeichen-Grenze von Windows und lassen die Installation scheitern.
+**3. Einrichten.** Doppelklick auf `setup.bat` und warten, bis „Fertig“ dasteht. Alles landet im Ordner `.venv` im Projekt,
+dein übriges Python bleibt, wie es ist. Mit einer Grafikkarte von NVIDIA lädt das Skript einige GB zusätzlich (CUDA 13 und
+cuDNN 9), dafür muss nur der Grafiktreiber aktuell sein. Willst du das nicht, starte in PowerShell `.\setup.bat cpu`.
 
-**3. Einrichten.** Doppelklick auf `setup.bat`. Das Skript legt die `.venv` an und installiert alle
-Abhängigkeiten. Findet es eine NVIDIA-Grafikkarte (ab RTX 20xx / Turing, aktueller Treiber nötig),
-installiert es automatisch die GPU-Variante samt CUDA 13 und cuDNN 9 (einige GB, kein
-CUDA-Toolkit nötig). Ohne NVIDIA-Karte läuft alles auf der CPU.
+**4. Starten.** Doppelklick auf `start_diktat.bat`. **Das schwarze Fenster schließt sich sofort wieder. Das ist richtig so.**
+Die App läuft danach unsichtbar weiter und hat kein Hauptfenster. Du findest sie als kleines **Mikrofon-Symbol unten rechts
+neben der Uhr**, oft versteckt hinter dem Pfeil **^**. Zieh es von dort auf die Taskleiste, dann bleibt es sichtbar.
 
-- `setup.bat cpu` erzwingt die CPU-Variante, auch wenn eine GPU vorhanden ist.
-- `setup.bat` erneut ausführen aktualisiert oder repariert die Installation, nötig auch nach jedem
-  `git pull`, der `requirements.txt` ändert. Beende die App vorher
-  über das Tray-Icon, sonst sind ihre Dateien gesperrt.
+Beim ersten Start lädt die App das Sprachmodell: etwa 0,65 GB, mit NVIDIA-Karte etwa 2,4 GB. Das passiert nur einmal.
 
-**4. App starten.** Doppelklick auf `start_diktat.bat` (startet ohne Konsolenfenster) oder mit
-sichtbarer Konsole in PowerShell:
+**Das Symbol zeigt dir, was los ist:**
 
-```
-.venv\Scripts\python.exe app.py
-```
-
-Beim allerersten Start lädt die App das Sprachmodell herunter (Parakeet in voller Genauigkeit
-mit ca. 2,4 GB bei GPU, int8-quantisiert mit ca. 0,65 GB bei CPU). Das dauert einen Moment und passiert nur einmal.
-Danach liegt es auf deinem Rechner und die lokale Erkennung funktioniert ohne Internet.
-
-## Bedienung
-
-| Taste | Funktion |
+| Farbe | Bedeutung |
 |---|---|
-| **F8 halten** | Push to talk: solange gedrückt wird aufgenommen, beim Loslassen wird transkribiert und eingefügt |
-| **F9** | Umschalten: einmal drücken startet die Aufnahme, erneut drücken stoppt sie (für längere Diktate) |
-| **Esc** | bricht die laufende Aufnahme ab, nichts wird eingefügt. Außerhalb einer Aufnahme bleibt Esc unberührt |
+| Orange | Das Sprachmodell lädt noch |
+| Grün | Bereit |
+| Rot | Aufnahme läuft |
+| Grau | Das Sprachmodell ließ sich nicht laden, Details stehen in `app.log` |
 
-Ein kleines Overlay unten in der Bildschirmmitte zeigt den Status
-(Aufnahme, Transkribiere, Eingefügt). Während der Aufnahme läuft dort ein **VU-Meter** mit. Wenn
-die Balken beim Sprechen ausschlagen, kommt dein Mikrofon nachweislich in der App an. Im
-System-Tray sitzt ein Mikrofon-Icon mit Statusanzeige und den Menüpunkten "Einstellungen",
-"Letztes Diktat erneut versuchen" und "Beenden".
+**Rechtsklick auf das Symbol** öffnet das Menü: „Einstellungen“, „Letztes Diktat erneut versuchen“ und „Beenden“.
 
-**Wenn etwas schiefgeht:** Jede Aufnahme wird vor der Erkennung gesichert und normalerweise erst
-gelöscht, wenn der Text angekommen ist. Aufgehoben werden höchstens die 30 jüngsten Aufnahmen ohne Text aus
-den letzten 100 Diktaten, ältere löscht die App. Scheitert die Erkennung oder das Einfügen, holt "Letztes Diktat erneut versuchen"
-im Tray-Menü den Text zurück, auch nach einem Neustart. Er liegt dann in der Zwischenablage.
+**Verknüpfung anlegen:** Dieser Befehl in PowerShell, ausgeführt im Projektordner, erzeugt dort `Open-Whisper.lnk`. Die
+Datei kannst du auf den Desktop legen oder auf die Taskleiste ziehen.
 
-**Hinweis zum Mikrofon:** Der Mikrofon-Stream bleibt dauerhaft offen, solange die App läuft
-(der Windows-Mikrofon-Indikator leuchtet also durchgehend). Das ist Absicht, denn nur so startet
-die Aufnahme ohne Verzögerung. Ein Ringpuffer von 0,4 Sekunden sorgt außerdem dafür, dass auch
-Wörter erfasst werden, die minimal vor dem Tastendruck beginnen. Außerhalb einer Aufnahme wird
-nichts gespeichert. Der Puffer wird laufend überschrieben und verlässt nie den Arbeitsspeicher.
+```
+powershell -ExecutionPolicy Bypass -File make_shortcut.ps1
+```
 
-## Einstellungen
+**Mit Windows starten:** Das macht die App nicht von selbst. Drück Windows+R, gib `shell:startup` ein und leg die
+Verknüpfung in den Ordner, der aufgeht.
 
-Rechtsklick auf das Mikrofon-Icon im Tray, dann "Einstellungen". Gespeichertes gilt ab dem nächsten
-Diktat, nur ein anderes Mikrofon braucht einen Neustart der App.
+**Aktualisieren:** App über das Symbol beenden, die neue Fassung laden (`git pull` oder ZIP), dann `setup.bat` noch einmal
+ausführen. Das repariert auch eine kaputte Installation. Deine Einstellungen bleiben, sie liegen in einem anderen Ordner.
 
-| Bereich | Was du dort einstellst |
+## Dein erstes Diktat
+
+1. Warte, bis das Symbol grün ist.
+2. Klick in ein Textfeld, zum Beispiel in eine neue Mail.
+3. **Halte F8** und sprich einen Satz. Unten in der Bildschirmmitte erscheint eine dunkle Anzeige, ihre Balken schlagen mit
+   deiner Stimme aus.
+4. Lass F8 los. Kurz danach steht der Text im Feld.
+
+Meldet die Anzeige danach „ohne Glättung: API-Key fehlt“, ist das kein Fehler. Der Text ist da, nur ohne Nachbearbeitung.
+Trag einen Key ein ([so geht es](#text-glätten)) oder schalte die Glättung in den Einstellungen aus.
+
+## Funktionen
+
+Eingestellt wird alles im selben Fenster: Rechtsklick auf das Symbol, „Einstellungen“. Klick am Ende auf „Speichern“. Es
+gilt ab dem nächsten Diktat, nur ein anderes Mikrofon braucht einen Neustart der App.
+
+### Diktieren mit zwei Tasten
+
+**Was es tut:** Eine Taste ist für kurze Sätze da, die andere für lange Texte.
+
+| Taste | Wirkung |
 |---|---|
-| Erkennung | auf diesem Rechner oder durch Mistral, dazu der Mistral-Key |
-| Glättung | an oder aus, Anbieter (Mistral, OpenAI, Groq, Google, DeepSeek, eigener Server), Key, Modell, Verbindungstest |
-| Aufnahme | Mikrofon, beide Tasten, längste Aufnahme |
-| Wörterbuch | wie Namen und Fachwörter geschrieben werden sollen |
-| Snippets | Auslöser, die durch einen festen Text ersetzt werden, etwa „meine Signatur“ |
-| Verlauf | die letzten 100 Diktate ansehen, kopieren, löschen, oder den Verlauf ganz abschalten |
+| **F8 halten** | Die Aufnahme läuft, solange du hältst |
+| **F9 drücken** | Startet die Aufnahme, noch einmal F9 beendet sie. Deine Hände bleiben frei |
+| **Esc** | Bricht eine laufende Aufnahme ab, eingefügt wird nichts. Sonst wirkt Esc wie immer |
 
-**API-Key:** Du legst ihn beim Anbieter an und trägst ihn im Fenster ein. Er liegt danach nur in der
-Windows-Anmeldeinformationsverwaltung, nicht in einer Datei, und wird nicht mehr angezeigt. Änderst du die Adresse
-eines Servers, fragt das Fenster, ob der gespeicherte Key dorthin gehen darf.
+**So benutzt du es:** Klick ins Textfeld, drück die Taste und sprich. Eingefügt wird in das Fenster, das am Ende aktiv ist.
+Text, den du vorher kopiert hattest, liegt danach wieder in der Zwischenablage. Ein kopiertes Bild geht dabei verloren.
 
-**Tasten:** Im Fenster wählst du einzelne Tasten von F1 bis F24. Kombinationen wie `ctrl+shift+d` gehen nur für
-`hotkey_toggle` in `settings.json` (siehe unten). Die App hört sie mit, fängt sie aber nicht ab: Sie kommen auch im
-aktiven Programm an.
+**Beispiel:** Im Chat F8 halten, „Bin in zehn Minuten da“ sagen, loslassen.
 
-## Eine Datei erkennen
+Die letzten 0,4 Sekunden vor dem Tastendruck gehören zur Aufnahme, damit das erste Wort nicht fehlt. Dafür bleibt das Mikrofon
+offen, solange die App läuft, und Windows zeigt sein Mikrofon-Zeichen an. Außerhalb einer Aufnahme wird nichts gespeichert. Der
+kurze Puffer wird laufend überschrieben und verlässt nie den Arbeitsspeicher.
+
+### Lange Diktate
+
+**Was es tut:** Ein Diktat darf bis zu 20 Minuten dauern.
+
+**So benutzt du es:** F9 drücken und sprechen. Eine Minute vor Schluss meldet die Anzeige „Noch 1 Minute bis zum Zeitlimit“
+und zählt danach die Sekunden herunter. Ist die Zeit um, endet die Aufnahme von selbst und der Text wird eingefügt.
+
+**Beispiel:** Für ein Protokoll von einer Stunde stellst du unter „Aufnahme“ die längste Aufnahme auf 60 Minuten. Möglich
+sind 0,2 bis 240.
+
+### Die Anzeige am unteren Rand
+
+**Was es tut:** Sie sagt dir, was gerade passiert, ohne dir Klicks oder den Cursor wegzunehmen.
+
+**So benutzt du es:** Nur hinsehen.
+
+| Du liest | Das heißt |
+|---|---|
+| Balken und Zeit | Aufnahme läuft. Bewegen sich die Balken beim Sprechen, kommt dein Mikrofon an |
+| „Transkribiere“ | Der Text entsteht gerade |
+| „Modell lädt noch“ | Dein Diktat ist aufgenommen und kommt dran, sobald das Sprachmodell bereit ist |
+| „Eingefügt“ | Fertig. Dahinter kann ein Hinweis stehen, etwa „ohne Glättung“ mit dem Grund |
+| „Abgebrochen“ | Du hast Esc gedrückt, es wurde nichts eingefügt |
+| „Zu kurz“ | Die Taste war kürzer als 0,3 Sekunden gedrückt |
+| „Nichts erkannt“ | Es war nichts zu hören, oder das Sprachmodell hat nichts verstanden |
+| „Noch beschäftigt“ | Das vorige Diktat ist noch in Arbeit, gleich noch einmal drücken |
+| „Fehler …“ | Der Grund steht dahinter. Bei „Aufnahme gesichert“ [holst du den Text zurück](#ein-diktat-zurückholen) |
+
+### Erkennung: auf deinem Rechner oder bei Mistral
+
+**Was es tut:** Macht aus deiner Stimme Text. Voreingestellt ist „Auf diesem Rechner“: Dort arbeitet
+[Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) von NVIDIA. Es versteht 25 europäische Sprachen,
+darunter Deutsch und Englisch, und merkt selbst, welche du sprichst. Alternativ schickt die App deine Aufnahme an Mistral.
+
+**So benutzt du es:** Für die Erkennung auf deinem Rechner musst du nichts tun. Für Mistral wählst du unter „Erkennung“ den
+Punkt „Mistral (Cloud)“, trägst deinen Mistral-Key ein und speicherst.
+
+**Beispiel:** Du hast Mistral gewählt und bist ohne Netz unterwegs. Dann erkennt dein Rechner dieselbe Aufnahme, und die
+Anzeige sagt „lokal erkannt“ mit dem Grund. Genauso ist es ohne Key oder ohne Guthaben.
+
+### Text glätten
+
+**Was es tut:** Ein Sprachmodell setzt Satzzeichen, korrigiert Groß- und Kleinschreibung und streicht „äh“, doppelte Wörter
+und Versprecher. Aufzählungen wie „erstens, zweitens“ werden eine Liste, „neue Zeile“ und „neuer Absatz“ werden Umbrüche.
+Deine Wortwahl soll bleiben. Weicht die Antwort zu stark vom Gesagten ab, nimmt die App den Text ohne Glättung.
+
+**Beispiel:** Aus „ähm können wir uns am Montag nein am Dienstag treffen“ wird „Können wir uns am Dienstag treffen?“.
+
+![Bereich Glättung mit aufgeklappter Modell-Liste: oben das empfohlene Modell mit Häkchen, darunter weitere Modelle, unten Liste neu laden](docs/bilder/auswahlliste.png)
+
+**So benutzt du es:**
+
+1. Leg bei einem der Anbieter ein Konto an und erzeuge dort einen API-Key. Das ist eine lange Zeichenfolge, mit der sich die
+   App bei ihm ausweist.
+2. Öffne in den Einstellungen „Glättung“, wähl den Anbieter und füg den Key ein.
+3. Das Modell kannst du leer lassen, dann gilt das empfohlene. Sonst klick auf den Pfeil: Die App lädt die Liste vom Anbieter.
+   Tippst du ins Feld, zeigt sie nur passende Namen. Du kannst auch einen Namen eintragen, der nicht darin steht.
+4. „Verbindung testen“ zeigt, ob Key und Modell funktionieren.
+5. Klick auf „Speichern“.
+
+| Anbieter | Empfohlenes Modell |
+|---|---|
+| Mistral | `ministral-3b-2512` |
+| OpenAI | `gpt-6-luna` |
+| Groq | `openai/gpt-oss-20b` |
+| Google | `gemini-3.5-flash-lite` |
+| DeepSeek | `deepseek-flash` |
+| Eigener Server | keins, den Namen gibst du an |
+
+Dein Key liegt nur in der Windows-Anmeldeinformationsverwaltung, nicht in einer Datei, und wird nicht wieder angezeigt. Mit
+„Key löschen“ entfernst du ihn.
+
+**Eigener Server:** Damit kann auch der Text bei dir bleiben. Läuft zum Beispiel [Ollama](https://ollama.com) auf diesem
+Rechner, wählst du „Eigener Server“, lässt Adresse und Key, wie sie sind, und suchst dir das Modell aus der Liste. Es geht
+jeder Server, der die Schnittstelle von OpenAI spricht. Außerhalb deines Netzes muss die Adresse mit `https://` beginnen.
+Änderst du sie später, fragt das Fenster, ob der gespeicherte Key dorthin gehen darf.
+
+### Stil je App
+
+**Was es tut:** Die Glättung richtet sich danach, wo du gerade schreibst.
+
+| Wo | Wirkung |
+|---|---|
+| Mail (etwa Outlook, Thunderbird, Gmail im Browser) | Diktierte Anrede und Gruß bekommen eigene Absätze |
+| Chat (etwa Slack, Teams, WhatsApp) | Bleibt locker, ohne zusätzliche Absätze |
+| Code (etwa VS Code, Terminal) | Befehle und Dateinamen bleiben stehen, alles in einer Zeile |
+| Alles andere | Neutraler Fließtext |
+
+**So benutzt du es:** Du musst nichts einstellen. Entscheidend ist das Fenster, das beim Start der Aufnahme aktiv ist. An den
+Anbieter geht nur „Mail“, „Chat“, „Code“ oder „Sonstiges“, nie der Fenstertitel.
+
+**Beispiel:** „Hallo Frau Weber, das Angebot kommt morgen, viele Grüße“ bekommt in Outlook Absätze. In Slack bleibt es am Stück.
+
+### Wörterbuch
+
+**Was es tut:** Namen und Fachwörter stehen so da, wie du sie schreibst. Es wirkt auch ohne Glättung.
+
+**So benutzt du es:** Unter „Wörterbuch“ auf „Neu“ klicken. Oben steht die richtige Schreibweise, darunter, was die Erkennung
+daraus macht. Mehreres trennst du mit Komma. Stimmt nur Groß- und Kleinschreibung nicht, darf das untere Feld leer bleiben.
+Das klappt ab vier Zeichen.
+
+![Bereich Wörterbuch: links die Liste der Einträge, rechts die gewünschte Schreibweise Logikfusion und darunter das Gehörte „logik fusion“](docs/bilder/woerterbuch.png)
+
+**Beispiel:** Geschrieben „Dr. Müller“, gehört „doktor müller“.
+
+### Snippets
+
+**Was es tut:** Ein kurzer Auslöser wird durch einen längeren Text ersetzt, genau so, wie du ihn hinterlegt hast.
+
+**So benutzt du es:** Unter „Snippets“ auf „Neu“ klicken, Auslöser und Text eintragen, speichern. Den Auslöser kannst du
+allein sagen oder mitten im Diktat. Der Text dazu verlässt deinen Rechner nicht, auch nicht bei der Glättung.
+
+**Beispiel:** Auslöser „meine Signatur“, Text „Viele Grüße, Max Mustermann, Tel. 030 1234567“.
+
+### Verlauf
+
+**Was es tut:** Merkt sich deine letzten 100 Diktate, nur auf diesem Rechner.
+
+**So benutzt du es:** Unter „Verlauf“ einen Eintrag anklicken, dann „Kopieren“ oder „Löschen“. „Alle löschen“ räumt auch die
+gesicherten Aufnahmen weg. Schaltest du „Verlauf führen“ aus, kommt nichts Neues dazu, und die App löscht beim Beenden
+gesicherte Aufnahmen. Vorhandene Texte bleiben, bis du sie löschst.
+
+**Beispiel:** Du hast das Mailfenster ohne Senden geschlossen. Der diktierte Text steht noch im Verlauf.
+
+### Ein Diktat zurückholen
+
+**Was es tut:** Jede Aufnahme wird vor der Erkennung gesichert und normalerweise erst gelöscht, wenn der Text angekommen ist.
+Geht etwas schief, musst du nicht noch einmal sprechen.
+
+**So benutzt du es:** Rechtsklick auf das Symbol, „Letztes Diktat erneut versuchen“. Der Text liegt danach in der
+Zwischenablage, mit Strg+V fügst du ihn ein. Ist der Verlauf eingeschaltet, geht das auch nach einem Neustart der App.
+Aufgehoben werden höchstens die 30 jüngsten Aufnahmen ohne Text aus den letzten 100 Diktaten.
+
+**Beispiel:** Du beendest die App mitten in einer Aufnahme. Beim nächsten Start holst du sie über das Menü zurück.
+
+### Mikrofon und Tasten ändern
+
+**Was es tut:** Du bestimmst, welches Mikrofon zuhört und welche Tasten die Aufnahme starten.
+
+![Bereich Aufnahme: Auswahl des Mikrofons, Taste zum Halten F8, Taste zum Umschalten F9, längste Aufnahme 20 Minuten](docs/bilder/einstellungen.png)
+
+**So benutzt du es:** Unter „Aufnahme“ das Mikrofon aus der Liste wählen, speichern und die App neu starten. Für eine Taste
+klickst du auf „Taste drücken“ und drückst sie. Möglich sind F1 bis F24, sie gelten sofort nach dem Speichern. Die gewählte
+Taste ist dann in allen Programmen für das Diktieren belegt. Ein leeres Feld schaltet sie ab, eine von beiden muss bleiben.
+
+**Beispiel:** Dein Programm braucht F9 selbst. Stell „Taste zum Umschalten“ auf F10.
+
+Kombinationen wie Strg+Umschalt+D gehen nur zum Umschalten und nur [über die Datei](#alle-einstellungen-als-datei)
+(`"hotkey_toggle": "ctrl+shift+d"`). Sie kommen auch im aktiven Programm an.
+
+### Eine Tondatei in Text umwandeln
+
+**Was es tut:** Erkennt eine WAV-Datei statt deiner Stimme, mit denselben Einstellungen, auch Mistral und Glättung.
+
+**So benutzt du es:** PowerShell im Projektordner öffnen und den Namen der Datei angeben. Der Text erscheint darunter.
+
+**Beispiel:**
 
 ```
 .venv\Scripts\python.exe app.py --file aufnahme.wav
 ```
 
-Gibt den Text auf stdout aus, Hinweise und Fehler auf stderr. Es gelten deine Einstellungen, auch Mistral und
-Glättung. Das geht neben der laufenden App und schreibt nichts in den Verlauf. Gebraucht wird eine unkomprimierte
-WAV-Datei (PCM). Fehlt ihr Ende, wird der vorhandene Teil erkannt und stderr sagt es. Bei Fehlern ist der Exit-Code ungleich 0.
+Die WAV-Datei muss unkomprimiert sein (PCM), MP3 geht nicht. Das klappt auch, während die App läuft, und schreibt nichts in den
+Verlauf. Ist die Datei abgeschnitten, erkennt die App den vorhandenen Teil und sagt es. Für Skripte: Der Text geht nach stdout,
+Hinweise und Fehler gehen nach stderr, und bei einem Fehler ist der Exit-Code ungleich 0.
 
-## Konfiguration als Datei
+## Datenschutz
 
-Das meiste davon steht im Einstellungsfenster. Alle Werte haben sinnvolle Voreinstellungen, du musst nichts
-ändern, um loszulegen. Die
-Voreinstellungen stehen in `config.json` im Projektordner. Deine eigenen Werte gehören in
-`%APPDATA%\open-whisper\settings.json`; dort genügt, was abweicht, zum Beispiel
-`{"max_seconds": 600}`. Änderungen in `config.json` wirken weiterhin, `settings.json` hat aber Vorrang.
-
-Die App liest beide Dateien vor jedem Diktat neu. Nur Tasten, Mikrofon, Vorlauf und Modell
-(`hotkey_*`, `input_device`, `pre_roll_seconds`, `device`, `model`, `quantization_*`) brauchen einen Neustart,
-wenn du sie in der Datei änderst.
-
-Ist eine der Dateien unlesbar, meldet die Pille das nach dem Diktat. Bis dahin gilt der letzte lesbare
-Stand von `settings.json`; ohne den bleiben Verlauf und Glättung aus. Gesicherte Aufnahmen löscht die App nur, wenn du
-den Verlauf selbst abgeschaltet hast. Unbrauchbare Werte nennt das Einstellungsfenster, Speichern ersetzt sie durch die
-dort gezeigten. Gingen dabei gesicherte Aufnahmen verloren, fragt es vorher.
-
-| Option | Voreinstellung | Bedeutung |
+| | Bleibt auf deinem Rechner | Geht hinaus |
 |---|---|---|
-| `hotkey_ptt` | `"f8"` | Push-to-talk-Taste (halten); leerer Wert `""` deaktiviert sie |
-| `hotkey_toggle` | `"f9"` | Umschalt-Taste; leerer Wert `""` deaktiviert sie. Auch Kombinationen, zum Beispiel `"ctrl+shift+d"`, die kommen dann zusätzlich im aktiven Programm an |
-| `device` | `"auto"` | `auto` (nutzt GPU, sonst CPU), `cuda` oder `cpu` |
-| `model` | `"nemo-parakeet-tdt-0.6b-v3"` | Modellname für onnx-asr (die Sprache wird automatisch erkannt) |
-| `quantization_gpu` / `quantization_cpu` | `null` / `"int8"` | Quantisierung je nach Gerät (`null` steht für volle Genauigkeit) |
-| `input_device` | `null` | Mikrofon, Name oder Index (`null` steht für Standardmikrofon; Liste anzeigen mit `.venv\Scripts\python.exe -m sounddevice`) |
-| `paste_method` | `"clipboard"` | `clipboard` (Strg+V, Zwischenablage wird danach wiederhergestellt) oder `type` (zeichenweise tippen) |
-| `max_seconds` | `1200` | Maximale Aufnahmedauer in Sekunden, danach wird automatisch transkribiert |
-| `pre_roll_seconds` | `0.4` | Vorlauf aus dem Ringpuffer, der jeder Aufnahme vorangestellt wird |
-| `history` | `true` | Verlauf der letzten 100 Diktate in `%APPDATA%\open-whisper\history.json`. Bei `false` kommen keine neuen Texte dazu, und nicht erkannte Aufnahmen werden beim Beenden gelöscht. Ältere Einträge bleiben, bis du sie im Einstellungsfenster löschst |
+| Erkennung „Auf diesem Rechner“ (Voreinstellung) | Tonaufnahme und Text | nichts |
+| Erkennung „Mistral“ | | Tonaufnahme und die Schreibweisen aus deinem Wörterbuch, an Mistral |
+| Glättung (eingeschaltet, arbeitet aber erst mit Key oder eigenem Server) | Tonaufnahme, Snippet-Texte, Fenstertitel | der erkannte Text, die Schreibweisen aus deinem Wörterbuch und „Mail“, „Chat“, „Code“ oder „Sonstiges“, an den gewählten Anbieter |
+| Verlauf und gesicherte Aufnahmen | in `%APPDATA%\open-whisper` | nichts |
+| API-Keys | in der Windows-Anmeldeinformationsverwaltung | nur an den Anbieter, zu dem sie gehören |
+
+Wählst du den eigenen Server mit Ollama auf diesem Rechner, bleibt auch bei der Glättung alles hier. Beim ersten Start lädt
+die App das Sprachmodell von Hugging Face. Öffnest du die Modell-Liste, tippst ins Modellfeld oder testest die Verbindung, fragt
+sie den gewählten Anbieter mit deinem Key.
+
+## Kosten
+
+Die Erkennung auf deinem Rechner kostet nichts. Mistral nennt für die Erkennung auf seiner Preisseite 0,0035 $ je Minute Ton.
+Was die Glättung kostet, hängt von Anbieter und Modell ab und steht auf dessen Preisseite. Abgerechnet wird über dein Konto
+beim Anbieter.
+
+## Wenn etwas nicht klappt
+
+Die Datei `app.log` im Projektordner enthält alle Meldungen im Einzelnen.
+
+| Problem | Lösung |
+|---|---|
+| **Nach dem Start ist nichts zu sehen** | Das ist normal, die App hat kein Hauptfenster. Such das Mikrofon-Symbol neben der Uhr, auch hinter dem Pfeil **^**. Fehlt es auch dort, schau in `app.log` |
+| **„Die App ist noch nicht eingerichtet“** | Führe zuerst `setup.bat` aus |
+| **„ohne Glättung: API-Key fehlt“** | Trag unter „Glättung“ einen Key ein oder schalte die Glättung aus |
+| **„ohne Glättung“ mit einem anderen Grund** | Der Text ist da, nur ungeglättet. „Verbindung testen“ unter „Glättung“ prüft Key und Modell. Bei „Zeitüberschreitung“ war der Anbieter zu langsam |
+| **„Kein Guthaben oder Tarif beim Anbieter“** | Lade dein Konto beim Anbieter auf oder wähl einen anderen |
+| **„API-Key abgelehnt“** | Der Key stimmt nicht oder gehört zu einem anderen Anbieter. Erzeuge einen neuen und trag ihn ein |
+| **Die Balken bewegen sich nicht** | Die App hört das falsche Mikrofon. Wähl es unter „Aufnahme“ und starte die App neu. In `app.log` steht „Mikrofon-Stream aktiv“, wenn Ton ankommt |
+| **„Mikrofon-Fehler“** | Prüf, ob das Mikrofon angesteckt ist und ob Windows Desktop-Apps den Zugriff darauf erlaubt. Danach die App neu starten |
+| **Der Text landet im falschen Fenster** | Eingefügt wird dort, wo der Cursor am Ende steht. Wechsle das Fenster erst nach „Eingefügt“. Den Text findest du im Verlauf |
+| **In einem Programm erscheint kein Text** | Läuft es mit Administratorrechten, nimmt es von normalen Programmen nichts an. Starte dann auch Open Whisper mit „Als Administrator ausführen“ |
+| **Eine Taste tut nichts** | Vielleicht belegt sie ein anderes Programm. Wähl unter „Aufnahme“ eine andere |
+| **„Einstellungen nicht verfügbar“** | Nach einem Update fehlt ein Paket. App beenden, `setup.bat` ausführen |
+| **`setup.bat` meldet, dass die App noch läuft** | Rechtsklick auf das Symbol, „Beenden“, dann noch einmal |
+| **`setup.bat` bricht mit „No such file or directory“ oder „Long Path“ ab** | Der Pfad ist zu lang. Verschieb den Ordner, zum Beispiel nach `C:\Tools`, lösch darin `.venv` und starte `setup.bat` neu |
+| **Die NVIDIA-Karte wird nicht genutzt** | Such in `app.log` die Zeile „Modell bereit“. Steht dort `cpu`, nennt „Modell-Load auf cuda fehlgeschlagen“ den Grund. Meist hilft: Grafiktreiber aktualisieren, App beenden, `setup.bat` ausführen |
+
+## Alle Einstellungen als Datei
+
+Das meiste hiervon steht im Einstellungsfenster, du brauchst die Datei also nur für Besonderes. Deine Werte liegen in
+`%APPDATA%\open-whisper\settings.json`. Dort genügt, was abweicht, zum Beispiel `{"max_seconds": 600}`. Die Voreinstellungen
+stehen in `config.json` im Projektordner, `settings.json` hat Vorrang.
+
+Die App liest beide Dateien vor jedem Diktat neu. Nur `hotkey_*`, `input_device`, `sample_rate`, `pre_roll_seconds`, `device`,
+`model` und `quantization_*` brauchen einen Neustart, wenn du sie in der Datei änderst.
+
+| Schlüssel | Voreinstellung | Bedeutung |
+|---|---|---|
+| `hotkey_ptt` | `"f8"` | Taste zum Halten, `""` schaltet sie ab |
+| `hotkey_toggle` | `"f9"` | Taste zum Umschalten, `""` schaltet sie ab. Auch Kombinationen wie `"ctrl+shift+d"` |
+| `input_device` | `null` | Mikrofon, Name oder Nummer. `null` = Standard von Windows. Liste: `.venv\Scripts\python.exe -m sounddevice` |
+| `max_seconds` | `1200` | längste Aufnahme in Sekunden |
+| `pre_roll_seconds` | `0.4` | so viel Ton von vor dem Tastendruck kommt dazu |
+| `sample_rate` | `16000` | Abtastrate für die Erkennung. Lass sie, wie sie ist |
+| `paste_method` | `"clipboard"` | `clipboard` fügt mit Strg+V ein, `type` tippt Zeichen für Zeichen und lässt die Zwischenablage in Ruhe |
 | `asr` | `"local"` | Erkennung: `local` oder `mistral` |
-| `asr_model` / `asr_timeout_seconds` | `""` / `60` | Modell für Mistral (leer = Vorgabe) und die Zeit, nach der lokal erkannt wird |
-| `polish` / `polish_timeout_seconds` | `true` / `20` | Glättung an oder aus und die Zeit, nach der der ungeglättete Text gilt |
-| `provider` | `"mistral"` | Anbieter für die Glättung: `mistral`, `openai`, `groq`, `google`, `deepseek`, `custom` |
-| `models` / `provider_urls` | `{}` | Modell und Basis-Adresse je Anbieter, zum Beispiel `{"groq": "..."}` |
+| `asr_model` | `""` | Modell für die Mistral-Erkennung, leer = Vorgabe |
+| `asr_timeout_seconds` | `60` | so lange wartet die App auf Mistral, dann erkennt sie selbst |
+| `polish` | `true` | Glättung an oder aus |
+| `polish_timeout_seconds` | `20` | so lange wartet die App auf die Glättung, dann gilt der ungeglättete Text |
+| `provider` | `"mistral"` | `mistral`, `openai`, `groq`, `google`, `deepseek` oder `custom` (eigener Server) |
+| `models` | `{}` | Modell je Anbieter, zum Beispiel `{"groq": "openai/gpt-oss-20b"}` |
+| `provider_urls` | `{}` | Adresse je Anbieter, zum Beispiel `{"custom": "http://127.0.0.1:11434/v1"}` |
 | `dictionary` | `[]` | `[{"write": "Logikfusion", "heard": ["logik fusion"]}]` |
 | `snippets` | `[]` | `[{"trigger": "meine signatur", "text": "Viele Grüße"}]` |
+| `history` | `true` | Verlauf der letzten 100 Diktate in `history.json` im selben Ordner. Bei `false` kommen keine neuen dazu, und gesicherte Aufnahmen werden beim Beenden gelöscht |
+| `device` | `"auto"` | `auto` (Grafikkarte, sonst Prozessor), `cuda` oder `cpu` |
+| `model` | `"nemo-parakeet-tdt-0.6b-v3"` | Sprachmodell für [onnx-asr](https://github.com/istupakov/onnx-asr) |
+| `quantization_gpu` | `null` | Genauigkeit auf der Grafikkarte, `null` = volle |
+| `quantization_cpu` | `"int8"` | Genauigkeit auf dem Prozessor |
+| `shortcuts_prompted` | `true` | Bei `false` legt die App beim nächsten Start Verknüpfungen auf dem Desktop und im Startmenü an, danach steht hier wieder `true` |
 
-## Tests ohne Mikrofon
+**Wenn die Datei kaputt ist:** Die App sagt es nach dem Diktat in der Anzeige. Bis dahin gilt der letzte lesbare Stand. Gibt es
+keinen, bleiben Verlauf und Glättung vorsichtshalber aus, und die Erkennung bleibt auf deinem Rechner. Gesicherte Aufnahmen löscht
+die App nur, wenn du den Verlauf selbst abgeschaltet hast. Im Einstellungsfenster steht, was nicht stimmt, und „Speichern“
+ersetzt es durch die dort gezeigten Werte. Gingen dabei gesicherte Aufnahmen verloren, fragt es vorher. Eine unlesbare Datei
+bleibt umbenannt liegen.
+
+## Entwickeln und prüfen
+
+Mit sichtbaren Meldungen startest du die App so:
 
 ```
-.venv\Scripts\python.exe test_pipeline.py     (TTS-Audio erzeugen, transkribieren, Ergebnis prüfen)
-.venv\Scripts\python.exe test_recorder.py     (Pre-Roll, Ringpuffer und Zeitlimit des Recorders)
+.venv\Scripts\python.exe app.py
 ```
 
-## Fehlersuche
+Stil, Syntax und Tests auf einmal, in Git Bash. Das nutzt eine eigene Umgebung (`.venv-check`) und braucht weder Mikrofon noch
+Sprachmodell:
 
-- **Logs**: Die Datei `app.log` im Projektordner enthält alle Meldungen.
-- **Kein Text erscheint**: Manche Apps, die mit Administratorrechten laufen, empfangen keine
-  Eingaben von normalen Prozessen. Starte die App in dem Fall ebenfalls über "Als Administrator
-  ausführen".
-- **Falsches Mikrofon**: Wähle es in den Einstellungen unter "Aufnahme" und starte die App neu. Ohne Angabe wählt die App
-  automatisch den WASAPI-Standardeingang mit nativer Abtastrate und prüft, ob wirklich Daten
-  fließen (in `app.log` erscheint dann "Mikrofon-Stream aktiv"). Schlägt das VU-Meter bei der
-  Aufnahme nicht aus, greift die App auf das falsche Gerät zu.
-- **"ohne Glättung" in der Pille**: Dahinter steht der Grund. Fehlt der Key, trag ihn in den Einstellungen unter
-  "Glättung" ein oder schalte die Glättung dort aus. "Verbindung testen" prüft Key und Modell.
-- **"Einstellungen nicht verfügbar"**: Nach einem Update fehlt ein Paket. App beenden, `setup.bat` ausführen.
-- **GPU wird nicht genutzt**: Prüfe `app.log` auf die Zeile "Modell bereit". Steht dort `cpu`,
-  zeigt die Zeile "Modell-Load auf cuda fehlgeschlagen" den Grund. Häufigste Ursachen: die
-  CPU-Variante `onnxruntime` ist installiert, CUDA 13 oder cuDNN fehlen, oder der Grafiktreiber
-  ist zu alt. Abhilfe: Treiber aktualisieren, App beenden und `setup.bat` erneut ausführen.
-- **Installation bricht mit "No such file or directory" oder "Long Path" ab**: Der Projektpfad ist
-  zu lang. Verschiebe den Ordner an einen kürzeren Pfad, lösche `.venv` und starte `setup.bat` neu.
+```
+bash scripts/check.sh
+```
 
-## Grenzen dieser Version
+Diese beiden laufen einzeln mit der Umgebung der App:
 
-- Ohne Glättung bleiben Füllwörter so, wie du sie sprichst.
-- Kein automatischer Start mit Windows. Bei Bedarf legst du eine Verknüpfung zu
-  `start_diktat.bat` in den Autostart-Ordner (`shell:startup`).
+```
+.venv\Scripts\python.exe test_pipeline.py     (Sprache erzeugen, echt erkennen, Ergebnis prüfen)
+.venv\Scripts\python.exe test_recorder.py     (Vorlauf, Puffer und Zeitlimit der Aufnahme)
+```
+
+Wie sich die ganze App samt Fenstern auf einem unsichtbaren Desktop prüfen lässt, steht in
+[.claude/skills/verify/SKILL.md](.claude/skills/verify/SKILL.md).
 
 ## Lizenz
 
-Lizenziert unter der [Apache-Lizenz 2.0](LICENSE).
+Open Whisper steht unter der [Apache-Lizenz 2.0](LICENSE). Die Erkennung auf deinem Rechner nutzt
+[Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) von NVIDIA über
+[onnx-asr](https://github.com/istupakov/onnx-asr). Vorbild für die Bedienung ist [Wispr Flow](https://wisprflow.ai).

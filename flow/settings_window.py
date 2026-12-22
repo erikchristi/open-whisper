@@ -30,19 +30,14 @@ from flow import hotkey, providers, secrets
 from flow.config import history_is_off, load_config, repairable, save_settings, settings_problem
 from flow.history import UNPASTED, UNRECOGNIZED
 from flow.injector import copy_text
-from flow.overlay import COLORS, MUTED_FG, PILL_BG, PILL_EDGE, TEXT_FG
+from flow.overlay import COLORS
 from flow.recorder import input_devices
+from flow.select_box import BG, EDGE, ERROR, FIELD, HOVER, MUTED, OK, SURFACE, TEXT, SelectBox
 
 log = logging.getLogger(__name__)
 
 
-def _hex(color):
-    return "#%02x%02x%02x" % color
-
-
-BG, EDGE, TEXT, MUTED = map(_hex, (PILL_BG, PILL_EDGE, TEXT_FG, MUTED_FG))
-SURFACE, FIELD, HOVER = "#26272c", "#17181b", "#3a3c44"
-OK, ERROR, WARN = (_hex(COLORS[kind]) for kind in ("ok", "error", "busy"))
+WARN = "#%02x%02x%02x" % COLORS["busy"]
 WIDTH, HEIGHT = 900, 660
 NAV_WIDTH, MARGIN = 176, 28
 FOOTER_WIDTH = WIDTH - NAV_WIDTH - 2 * MARGIN
@@ -91,7 +86,9 @@ class SettingsWindow:
         self._get_state, self._on_saved, self._notify = get_state, on_saved, notify
         self._base = load_config()  # Stand, mit dem die Eingaben verglichen werden
         self._session = 0           # zählt jedes Öffnen; Antworten aus einem früheren verfallen
-        self._request = 0           # ebenso für Verbindungstest und Modell-Liste
+        self._request = 0           # ebenso für den Verbindungstest
+        self._listing = 0           # und für die Modell-Liste
+        self._listing_runs = False
         self.visible = False
         self.saving = False
         self._sent = None           # _entered() beim Klick auf "Speichern", solange gespeichert wird
@@ -166,6 +163,7 @@ class SettingsWindow:
 
     def _hide(self):
         self._session += 1
+        self._close_lists()
         self._answered()
         if not self.saving:
             for connection in self._connections.values():
@@ -214,8 +212,8 @@ class SettingsWindow:
         self._connections = {name: _Connection(self.win) for name in providers.PROVIDERS}
         for connection in self._connections.values():
             connection.key.trace_add("write", lambda *_: (self._forget_request(), self._show_keys()))
-            for variable in (connection.url, connection.model):
-                variable.trace_add("write", lambda *_: self._forget_request())
+            connection.url.trace_add("write", lambda *_, c=connection: (c.models.clear(), self._forget_request()))
+            connection.model.trace_add("write", lambda *_: self._forget_test())
         self._asr.trace_add("write", lambda *_: self._show_keys())
 
     @property
@@ -230,7 +228,7 @@ class SettingsWindow:
         for connection in self._connections.values():
             connection.key.set("")
             connection.key_saved = None
-            connection.models = []
+            connection.models.clear()
         self._mics = {STANDARD_MIC: None}
         for variable, shown in self._fields(cfg):
             variable.set(shown)
@@ -276,7 +274,7 @@ class SettingsWindow:
         if label is None:
             label = f"Eigene Einstellung: {device}"
             self._mics[label] = device
-        self.mic_menu.configure(values=list(self._mics))
+        self.mic_box.show(self._mics)
         return label
 
     def _entered(self):
@@ -541,23 +539,24 @@ class SettingsWindow:
         self._ask(f"API-Key für {self._labels[name]} wirklich löschen?", ("Key löschen", delete))
 
     def _forget_request(self):
-        """Anbieter, Adresse, Key oder Modell haben sich geändert: Eine laufende Anfrage und ihre
-        Meldung gelten nicht mehr."""
+        """Anbieter, Adresse oder Key haben sich geändert: Laufende Anfragen und ihre Meldungen gelten
+        nicht mehr."""
+        self._forget_test()
+        self._listing += 1
+        self._show_models()
+
+    def _forget_test(self):
+        """Der Verbindungstest gilt auch dann nicht mehr, wenn sich nur das Modell ändert."""
         self._request += 1
         self.test_button.configure(state="normal")
-        self.models_button.configure(state="normal")
         self.connection_note.configure(text="")
 
-    def _ask_provider(self, wait_text, job, done):
-        """job(Anbieter, cfg, key) im Hintergrund mit dem, was im Fenster steht."""
+    def _ask_provider(self, job, done):
+        """job(Anbieter, cfg, key) im Hintergrund mit dem, was im Fenster steht, danach done(Ergebnis, Zusatz).
+        Der Zusatz gehört hinter die Meldung. Das Ergebnis ist None, wenn etwas Unerwartetes schiefging."""
         name, cfg = self._provider, load_config()
         new = {**cfg, "provider_urls": self._urls(cfg)}
         typed = self._connections[name].new_key()
-        self._forget_request()
-        request = self._request
-        self.test_button.configure(state="disabled")
-        self.models_button.configure(state="disabled")
-        self.connection_note.configure(text=wait_text, text_color=MUTED)
 
         def ask():
             key, note = typed, ""
@@ -568,40 +567,75 @@ class SettingsWindow:
                     note = ". Gefragt wurde ohne Key: Der gespeicherte geht erst an die neue Adresse, wenn du das erlaubst."
             return job(name, new, key or ""), note
 
-        def answered(result):
-            if request != self._request:
-                return
-            self._forget_request()
-            text, color = ("Fehler, Details in app.log", ERROR) if result is None else done(name, result[0])
-            self.connection_note.configure(text=text + (result[1] if result else ""), text_color=color)
-
-        self._background(ask, answered)
+        self._background(ask, lambda answer: done(*(answer or (None, ""))))
 
     def _test_connection(self):
         model = self._connections[self._provider].model.get().strip()
         if self._provider == "custom" and not model:
             self.connection_note.configure(text="Trag zuerst den Namen des Modells ein.", text_color=ERROR)
             return
-        self._ask_provider("Frage an …", lambda name, cfg, key: providers.test_connection(name, model, cfg, key),
-                           lambda _name, result: (result[1], OK if result[0] else ERROR))
+        self._forget_test()
+        request = self._request
+        self.test_button.configure(state="disabled")
+        self.connection_note.configure(text="Frage an …", text_color=MUTED)
+
+        def done(result, extra):
+            if request == self._request:
+                self._forget_test()
+                worked, text = result or (False, "Fehler, Details in app.log")
+                self.connection_note.configure(text=text + extra, text_color=OK if worked else ERROR)
+
+        self._ask_provider(lambda name, cfg, key: providers.test_connection(name, model, cfg, key), done)
+
+    def _models_wanted(self):
+        """Die Modell-Liste klappt auf, durch einen Klick oder weil der Nutzer ins Feld tippt. Ist noch keine da,
+        wird sie jetzt geladen, vorher nie."""
+        connection = self._connections[self._provider]
+        if connection.models or self._listing_runs:
+            return
+        if self._provider != "custom" and connection.key_saved is False and not connection.new_key():
+            self._show_models("Mit einem API-Key steht hier die Liste der Modelle.")
+        else:
+            self._load_models()
 
     def _load_models(self):
+        connection = self._connections[self._provider]
+        self._listing += 1
+        listing = self._listing
+        self._show_models("Lade Modelle …", runs=True)
+
         def job(name, cfg, key):
             try:
                 return providers.list_models(name, cfg, key)
             except providers.ProviderError as exc:
                 return str(exc)
 
-        def done(name, result):
-            if isinstance(result, str):
-                return result, ERROR
-            self._connections[name].models = result
-            self.model_box.configure(values=result)
-            if not result:
-                return "Keine Modelle gefunden", WARN
-            return f"{len(result)} {'Modelle' if len(result) > 1 else 'Modell'} geladen, wähl oben eins aus", OK
+        def done(result, extra):
+            if listing != self._listing:
+                return
+            if isinstance(result, list):
+                connection.models = result
+                self._show_models(extra.removeprefix(". ") if result else "Keine Modelle gefunden" + extra)
+            else:
+                self._show_models((result or "Fehler, Details in app.log") + extra, error=True)
 
-        self._ask_provider("Lade Modelle …", job, done)
+        self._ask_provider(job, done)
+
+    def _show_models(self, note="", error=False, runs=False):
+        """Füllt die Modell-Liste. Die Vorgabe des Anbieters steht auch ohne geladene Liste schon darin."""
+        self._listing_runs = runs
+        if self._loading:
+            return
+        name = self._provider
+        default = providers.PROVIDERS[name].model
+        loaded = self._connections[name].models
+        models = loaded or [default] * bool(default)
+        action = "" if runs else "Liste neu laden" if loaded else "Noch einmal versuchen" if error else ""
+        self.model_box.show(models, default if default in models else "", note, error, action)
+
+    def _close_lists(self):
+        for box in (self.provider_box, self.model_box, self.mic_box):
+            box.close()
 
     # ---- Hotkey durch Tastendruck ----
 
@@ -776,6 +810,7 @@ class SettingsWindow:
 
     def show_page(self, name):
         self._end_capture()
+        self._close_lists()
         self.page = name
         for other, page in self._pages.items():
             self._nav[other].configure(fg_color=HOVER if other == name else "transparent")
@@ -817,8 +852,9 @@ class SettingsWindow:
                          "Anbieter, die Tonaufnahme nicht. Ohne Key wird der Text ungeglättet eingefügt.").pack(
             anchor="w", pady=(4, 14))
         self._label(page, "Anbieter")
-        ctk.CTkOptionMenu(page, variable=self._provider_label, values=list(self._labels.values()), width=280,
-                          command=lambda _label: self._show_provider(), **self._menu_style()).pack(anchor="w", pady=(0, 12))
+        self.provider_box = SelectBox(page, self._provider_label, self._labels.values(), width=280,
+                                      command=lambda _label: self._show_provider())
+        self.provider_box.pack(anchor="w", pady=(0, 12))
         self._url_box = ctk.CTkFrame(page, fg_color="transparent")
         self._label(self._url_box, "Basis-Adresse")
         self.url_entry = self._entry(self._url_box)
@@ -828,15 +864,9 @@ class SettingsWindow:
         self._polish_key = _KeyField(self, page, "API-Key", "mistral")
         self._after_url = self._polish_key.frame
         self._label(page, "Modell", pady=(12, 4))
-        row = ctk.CTkFrame(page, fg_color="transparent")
-        row.pack(fill="x")
-        row.grid_columnconfigure(0, weight=1)
-        style = self._menu_style()
-        self.model_box = ctk.CTkComboBox(row, values=[], border_color=EDGE, border_width=1,
-                                         **{**style, "fg_color": FIELD, "button_color": EDGE})
-        self.model_box.grid(row=0, column=0, sticky="ew")
-        self.models_button = self._button(row, "Modelle laden", self._load_models)
-        self.models_button.grid(row=0, column=1, padx=(8, 0))
+        self.model_box = SelectBox(page, self._connections["mistral"].model, editable=True,
+                                   on_open=self._models_wanted, on_action=self._load_models)
+        self.model_box.pack(fill="x")
         self.model_note = self._note(page, "")
         self.model_note.pack(anchor="w", pady=(2, 12))
         row = ctk.CTkFrame(page, fg_color="transparent")
@@ -848,9 +878,8 @@ class SettingsWindow:
 
     def _build_recording(self, page):
         self._label(page, "Mikrofon")
-        self.mic_menu = ctk.CTkOptionMenu(page, variable=self._mic, values=[STANDARD_MIC], width=460,
-                                          dynamic_resizing=False, **self._menu_style())
-        self.mic_menu.pack(anchor="w")
+        self.mic_box = SelectBox(page, self._mic, [STANDARD_MIC], width=460)
+        self.mic_box.pack(anchor="w")
         self.mic_note = self._note(page, "Ein anderes Mikrofon gilt erst, wenn du die App neu startest. Neu angeschlossene "
                                          "Geräte stehen auch erst dann in der Liste.")
         self.mic_note.pack(anchor="w", pady=(4, 18))
@@ -918,10 +947,11 @@ class SettingsWindow:
         """Stellt den Bereich Glättung auf den gewählten Anbieter um."""
         name = self._provider
         connection, own = self._connections[name], _text(self._base["provider_urls"], name)
-        self._forget_request()
         self._polish_key.set_provider(name)
-        self.model_box.configure(variable=connection.model, values=connection.models)
+        self.model_box.set_variable(connection.model)
         default = providers.PROVIDERS[name].model
+        self.model_box.set_hint(f"Vorgabe: {default}" if default else "Name des Modells")
+        self._forget_request()
         self.model_note.configure(text=f"Leer lassen für die Vorgabe {default}." if default else
                                   "Name des Modells auf deinem Server, zum Beispiel aus „ollama list“.")
         self.url_entry.configure(textvariable=connection.url)
@@ -981,11 +1011,6 @@ class SettingsWindow:
     def _switch(self, master, text, variable):
         return ctk.CTkSwitch(master, text=text, variable=variable, font=self._bold, text_color=TEXT, progress_color=OK,
                              fg_color=EDGE, button_color=TEXT, button_hover_color=TEXT)
-
-    def _menu_style(self):
-        return {"height": 34, "corner_radius": 8, "font": self._font, "dropdown_font": self._font, "fg_color": HOVER,
-                "button_color": HOVER, "button_hover_color": EDGE, "text_color": TEXT, "dropdown_fg_color": SURFACE,
-                "dropdown_hover_color": HOVER, "dropdown_text_color": TEXT}
 
     def _listbox(self, master):
         """(Rahmen, Liste). Die Liste von Tk bleibt auch mit Hunderten Einträgen schnell, dafür muss sie

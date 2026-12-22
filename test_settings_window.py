@@ -80,6 +80,21 @@ class Window:
     def wait_note(self, part):
         self.rig.wait(lambda: part in self.note, f"Meldung '{part}' fehlt, da steht '{self.note}'")
 
+    def open_models(self):
+        """Klappt die Modell-Liste auf wie ein Klick auf den Pfeil."""
+        self.real.model_box.close()
+        self.real.model_box.open()
+
+    @property
+    def list_texts(self):
+        """Was in der offenen Modell-Liste zu lesen ist."""
+        assert self.real.model_box.is_open, "Die Liste ist zu"
+        # Einträge ungekürzt: Das Fenster ist hier nie auf dem Bildschirm und deshalb schmal
+        return self.real.model_box._shown + canvas_texts(self.real.model_box._list)
+
+    def wait_list(self, part):
+        self.rig.wait(lambda: part in "\n".join(self.list_texts), f"'{part}' fehlt in der Liste")
+
     def all_texts(self):
         """Alles, was im Fenster zu lesen ist, auch in anderen Bereichen."""
         texts, todo = [self.real.win.title()], [self.real.win]
@@ -88,7 +103,13 @@ class Window:
             todo += widget.winfo_children()
             if isinstance(widget, tk.Label):
                 texts.append(str(widget.cget("text")))
+            elif isinstance(widget, tk.Canvas):
+                texts += canvas_texts(widget)
         return "\n".join(texts)
+
+
+def canvas_texts(canvas):
+    return [canvas.itemcget(item, "text") for item in canvas.find_all() if canvas.type(item) == "text"]
 
 
 def device_info(index, name, inputs=1):
@@ -638,9 +659,10 @@ def test_key_is_only_in_keyring(rig, caplog, capfd):
     assert window.real._polish_key.entry.cget("show") == "•"
     window.click("Verbindung testen")
     window.wait_note("abgelehnt")
-    window.click("Modelle laden")
-    window.wait_note("abgelehnt")
-    assert server.requests[-1].key == KEY
+    asked = len(server.requests)
+    window.open_models()
+    window.wait_list("abgelehnt")
+    assert len(server.requests) == asked + 1 and server.requests[-1].key == KEY
     texts = window.all_texts()
     window.save()
     assert rig.keyring.keys["open-whisper", "custom"] == KEY
@@ -714,8 +736,8 @@ def test_provider_change_during_request(rig):
     gate.set()
     rig.pass_time(0.5)
     assert window.note == "", "Die alte Antwort steht beim neuen Anbieter"
-    window.click("Modelle laden")
-    window.wait_note("geladen")
+    window.open_models()
+    window.wait_list("testmodell")
     assert [r.key for r in fast.requests] == ["gsk-groq"]
     assert window.connection("groq").models == ["testmodell"] and window.connection("openai").models == []
 
@@ -742,6 +764,135 @@ def test_window_closed_during_request(rig, caplog):
     window.wait_note("Verbindung steht")
 
 
+# ---- Modell-Liste ----
+
+def test_models_are_loaded_by_opening_the_list_only(rig):
+    """Fenster und Bereich öffnen fragt niemanden. Erst die aufgeklappte Liste lädt, und zwar genau einmal."""
+    server = rig.provider("groq", KEY)
+    gate = threading.Event()
+    rig.settings(provider="groq")
+    rig.start()
+    window = Window(rig)
+    window.real.show_page("glaettung")
+    rig.pass_time(0.3)
+    assert server.requests == [], "Anfrage ohne Zutun des Nutzers"
+
+    real, asked = list_slowly(rig, gate), len(server.requests)
+    window.open_models()
+    assert "Lade Modelle …" in window.list_texts and "empfohlen" in window.list_texts
+    window.open_models()
+    window.real.model_box._entry.insert("end", "test")  # tippen, während geladen wird: Die Antwort gilt trotzdem
+    gate.set()
+    window.wait_list("testmodell")
+    assert "Lade Modelle …" not in window.list_texts
+    window.open_models()
+    rig.pass_time(0.3)
+    assert len(real) == 1 and len(server.requests) == asked + 1
+    window.real.model_box._choose(len(window.real.model_box._shown))  # "Liste neu laden"
+    rig.wait(lambda: len(real) == 2, "Neu laden fragt nicht")
+    window.wait_list("Liste neu laden")
+
+
+def list_slowly(rig, gate):
+    """providers.list_models wartet ab jetzt auf gate. Liefert die Liste der Aufrufe."""
+    from flow import providers
+
+    calls, real = [], providers.list_models
+    rig._monkeypatch.setattr(providers, "list_models",
+                             lambda name, *rest: (calls.append(name), gate.wait(20), real(name, *rest))[2])
+    return calls
+
+
+def test_no_key_no_request(rig):
+    """Ohne Key gibt es nichts zu fragen. Die Vorgabe steht trotzdem in der Liste."""
+    server = rig.provider("groq", None)
+    rig.settings(provider="groq")
+    rig.start()
+    window = Window(rig)
+    window.real.show_page("glaettung")
+    window.open_models()
+    rig.pass_time(0.3)
+    assert "Mit einem API-Key" in "\n".join(window.list_texts) and "openai/gpt-oss-20b" in window.list_texts
+    assert server.requests == []
+
+
+def test_failed_list_can_be_retried(rig):
+    server = rig.provider("groq", KEY)
+    rig.settings(provider="groq")
+    rig.start()
+    window = Window(rig)
+    window.real.show_page("glaettung")
+    server.fail("401")
+    window.open_models()
+    window.wait_list("API-Key abgelehnt")
+    assert "Noch einmal versuchen" in window.list_texts
+    server.fail(None)
+    window.real.model_box.press("End")
+    window.real.model_box.press("Down")
+    window.real.model_box.press("Return")
+    window.wait_list("testmodell")
+    assert "API-Key abgelehnt" not in window.list_texts
+
+
+@pytest.mark.parametrize("change", ["key", "url", "provider", "closed"])
+def test_old_model_list_is_dropped(rig, change):
+    """Key, Adresse oder Anbieter geändert, während die Liste lädt: Die alte Antwort zählt nicht mehr."""
+    rig.provider("custom", KEY)
+    rig.settings(provider="custom", models={"custom": "m"})
+    rig.start()
+    window = Window(rig)
+    window.real.show_page("glaettung")
+    gate = threading.Event()
+    calls = list_slowly(rig, gate)
+    window.open_models()
+    rig.wait(lambda: calls, "Keine Anfrage")
+    if change == "provider":
+        window.choose_provider("openai")
+    elif change == "closed":
+        window.real.close()
+        assert not window.real.model_box.is_open
+        window.open()
+    else:
+        getattr(window.connection("custom"), change).set("http://127.0.0.1:9/v1" if change == "url" else "neu")
+    gate.set()
+    rig.pass_time(0.5)
+    assert window.connection("custom").models == [] and window.connection("openai").models == []
+    assert not window.real._listing_runs
+
+
+def test_new_address_needs_a_new_list(rig):
+    """Die Modelle des alten Servers stehen nicht beim neuen."""
+    rig.provider("custom", KEY)
+    rig.settings(provider="custom", models={"custom": "m"})
+    rig.start()
+    window = Window(rig)
+    window.real.show_page("glaettung")
+    window.open_models()
+    window.wait_list("testmodell")
+    window.connection("custom").url.set("http://127.0.0.1:9/v1")
+    assert window.connection("custom").models == [] and window.real.model_box._values == []
+
+
+def test_leaving_the_page_closes_the_list(window):
+    window.real.show_page("glaettung")
+    window.real.provider_box.open()
+    window.real.show_page("aufnahme")
+    assert not window.real.provider_box.is_open
+    window.real.mic_box.open()
+    assert window.real.mic_box._shown == ["Standard (von Windows)", "Testmikrofon", "Headset"]
+    window.real.mic_box.press("Down")
+    window.real.mic_box.press("Return")
+    assert window.real._mic.get() == "Testmikrofon" and window.real.is_dirty()
+
+
+def test_provider_is_chosen_from_the_list(window):
+    window.real.show_page("glaettung")
+    window.real.provider_box.open()
+    window.real.provider_box.press("End")
+    window.real.provider_box.press("Return")
+    assert window.real._provider == "custom" and window.real._url_box.winfo_manager(), "Die Adresse fehlt"
+
+
 # ---- Fremde Adresse ----
 
 @pytest.mark.parametrize("answer, key_then", [("Key löschen", None), ("Key dorthin senden", KEY), ("Abbrechen", KEY)])
@@ -757,8 +908,9 @@ def test_stored_key_never_goes_to_new_address_unasked(rig, answer, key_then):
     window.connection("custom").url.set(new.url)
     window.click("Verbindung testen")
     window.wait_note("ohne Key")
-    window.click("Modelle laden")
-    window.wait_note("geladen")
+    window.open_models()
+    window.wait_list("testmodell")
+    assert "ohne Key" in "\n".join(window.list_texts)
     window.click("Speichern")
     assert not window.real.saving and stored(rig)["provider_urls"]["custom"] == old.url
     [button] = [b for b in window.real._answers if b.cget("text") == answer]
