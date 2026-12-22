@@ -46,7 +46,7 @@ class Window:
 
     def choose_provider(self, name):
         self.real._provider_label.set(self.real._labels[name])
-        self.real._show_provider()  # ruft customtkinter nur bei einem echten Klick auf
+        self.real._provider_picked()  # ruft das Feld nur bei einem echten Klick auf
 
     def widgets(self, kind):
         found, todo = [], [self.real._pages[self.real.page], self.real.buttons]

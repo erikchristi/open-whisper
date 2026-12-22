@@ -454,8 +454,9 @@ class FakeProvider(http.server.ThreadingHTTPServer):
 
     KEY = "test-key-richtig"
 
-    def __init__(self, models=("testmodell-gross", "testmodell-klein", "testmodell-mittel")):
-        self.seen, self.models = [], models
+    def __init__(self, models=("testmodell-gross", "testmodell-klein", "testmodell-mittel"), open_list=False):
+        """open_list: Die Modell-Liste kommt auch ohne gültigen Key, wie bei OpenRouter."""
+        self.seen, self.models, self.open_list = [], models, open_list
         self.go = threading.Event()  # solange nicht gesetzt, wartet jede Antwort
         self.go.set()
         super().__init__(("127.0.0.1", 0), FakeProviderAnswers)
@@ -469,10 +470,11 @@ class FakeProviderAnswers(http.server.BaseHTTPRequestHandler):
         key = self.headers.get("Authorization", "").removeprefix("Bearer ")
         self.server.seen.append(key)
         self.server.go.wait(10)
-        if key != self.server.KEY:
+        listing = self.path.endswith("/models")
+        if key != self.server.KEY and not (listing and self.server.open_list):
             status, reply = 401, {"error": {"message": f"Incorrect API key provided: {key}"}}
-        elif self.path.endswith("/models"):
-            status, reply = 200, {"data": [{"id": name} for name in self.server.models]}
+        elif listing:
+            status, reply = 200, {"data": [m if isinstance(m, dict) else {"id": m} for m in self.server.models]}
         else:
             text = json.loads(body)["messages"][-1]["content"]
             status, reply = 200, {"choices": [{"finish_reason": "stop", "message": {"content": text}}]}
@@ -500,6 +502,7 @@ def run_einstellungen(out):
     import app as app_module
     from flow import config, injector, overlay, providers
     from flow import recorder as recorder_module
+    from testdata.openrouter import model_list
 
     logging.basicConfig(filename=out / "einstellungen.log", filemode="w", encoding="utf-8", level=logging.INFO)
 
@@ -535,6 +538,8 @@ def run_einstellungen(out):
     mistral = providers.PROVIDERS["mistral"]
     many = FakeProvider([mistral.model, *(f"beispiel-{kind}-{n}" for kind in kinds for n in range(2506, 2510))])
     providers.PROVIDERS["mistral"] = mistral._replace(url=many.url)
+    router = FakeProvider(model_list(), open_list=True)  # Form, Zahl und Größe wie bei OpenRouter
+    providers.PROVIDERS["openrouter"] = providers.PROVIDERS["openrouter"]._replace(url=router.url)
     settings_file = config.data_dir() / "settings.json"
     config.write_json(settings_file, {
         "shortcuts_prompted": True, "input_device": None, "hotkey_ptt": "f8", "hotkey_toggle": "f9",
@@ -579,7 +584,7 @@ def run_einstellungen(out):
         code = keyboard.key_to_scan_codes(name)[0]
         passes = keyboard._listener.direct_callback(keyboard.KeyboardEvent(kind, code, name=name))
         if passes:
-            tk_name = {"esc": "Escape", "down": "Down"}.get(name, name.upper())
+            tk_name = {"esc": "Escape", "down": "Down", "up": "Up"}.get(name, name.upper())
             (app.root.focus_get() or window.win).event_generate(f"<Key{'Press' if kind == 'down' else 'Release'}-{tk_name}>")
         return passes
 
@@ -865,6 +870,87 @@ def run_einstellungen(out):
     window.close()
     settings_file.write_bytes(good)
 
+    # OpenRouter: erst der Hinweis, dann die lange Liste
+    def pick_openrouter():
+        """Wie mit den Pfeiltasten: Liste auf, zum Eintrag, Enter."""
+        box = window.provider_box
+        click_field(box)
+        while box._shown[box._active] != "OpenRouter":
+            tap("down" if box._active < box._shown.index("OpenRouter") else "up")
+        (app.root.focus_get() or window.win).event_generate("<Key-Return>")
+        run(seconds=0.2)
+
+    def card_fits():
+        """Liegt der Hinweis über allem außer der Fußzeile, und passt die Karte ganz hinein?"""
+        cover, win = window.notice.cover, window.win
+        card = cover.winfo_children()[-1]
+        left, top, footer = card.winfo_rootx(), card.winfo_rooty(), window.footer.winfo_rooty()
+        inside = left > win.winfo_rootx() and top > win.winfo_rooty() and top + card.winfo_height() < footer
+        spots = [(win.winfo_rootx() + 60, win.winfo_rooty() + 120), (left - 10, top + 40), (left + 60, top + 60)]
+        return inside and all(str(win.winfo_containing(*spot)).startswith(str(cover)) for spot in spots)
+
+    before_router = settings_file.read_bytes()
+    window.open()
+    window.show_page("glaettung")
+    run(seconds=0.3)
+    chosen = window._provider
+    pick_openrouter()
+    check("OpenRouter: Hinweis liegt über den Feldern", window.notice.is_open and card_fits())
+    check("Hinweis hat den Fokus", str(app.root.focus_get()).startswith(str(window.notice.cover)), str(app.root.focus_get()))
+    shot("openrouter_hinweis")
+    app.root.focus_get().event_generate("<Key-Tab>")
+    run(seconds=0.1)
+    check("Tab führt nicht zu den Feldern dahinter", str(app.root.focus_get()).startswith(str(window.notice.cover)))
+    wait = slowest_call(1.0)
+    pressed = time.monotonic()
+    key("f7", "down")
+    started = run(lambda: app.state == "recording" and is_open(app.overlay), 3)
+    check("Aufnahme samt Pille startet bei offenem Hinweis", started and wait < 0.2,
+          f"nach {(time.monotonic() - pressed) * 1000:.0f} ms, sonst längste Wartezeit {wait * 1000:.0f} ms")
+    reached = tap("esc")
+    run(lambda: app.state == "idle", 3)
+    key("f7", "up")
+    check("Esc gehört dann der Aufnahme", not reached and window.notice.is_open and app.state == "idle")
+    tap("esc")
+    check("Esc im Hinweis: voriger Anbieter, nichts gespeichert, keine Anfrage",
+          not window.notice.is_open and window.visible and window._provider == chosen and not window.is_dirty()
+          and settings_file.read_bytes() == before_router and router.seen == [], f"{len(router.seen)} Anfragen")
+    pick_openrouter()
+    app.root.focus_get().event_generate("<Key-Return>")
+    run(seconds=0.2)
+    check("Enter heißt Verstanden", not window.notice.is_open and window._provider == "openrouter" and router.seen == [])
+    shot("openrouter")
+    window._polish_key.entry.insert(0, "test-key-falsch")
+    asked = time.monotonic()
+    click_field(model)
+    run(lambda: "Liste neu laden" in list_text(model))
+    asked = time.monotonic() - asked
+    check("OpenRouter: lange Liste, und sie bestätigt den Key nicht",
+          len(router.models) == 488 and 330 < len(model._shown) < 360 and fits_field(model)
+          and "Verbindung testen" in list_text(model), f"{len(model._shown)} Modelle nach {asked:.1f} s")
+    shot("openrouter_liste")
+    slowest = 0
+    for letter in "mistral 3b":
+        typed = time.monotonic()
+        model._entry.event_generate("<Key-space>" if letter == " " else f"<Key-{letter}>")
+        app.root.update()
+        slowest = max(slowest, time.monotonic() - typed)
+    run(seconds=0.2)
+    check("OpenRouter: Teilworte filtern flüssig", "mistralai/ministral-3b-2512" in model._shown and slowest < 0.1
+          and all("mistral" in name and "3b" in name for name in model._shown),
+          f"{len(model._shown)} Treffer, langsamste Taste {slowest * 1000:.0f} ms")
+    shot("openrouter_gefiltert")
+    tap("esc")
+    window._connections["openrouter"].model.set("")
+    click("Verbindung testen")
+    run(lambda: "abgelehnt" in window.connection_note.cget("text"))
+    check("Verbindung testen prüft den Key wirklich", window.connection_note.cget("text") == "API-Key abgelehnt")
+    shot("openrouter_key_abgelehnt")
+    window._connections["openrouter"].key.set("")
+    window.close()
+    click("Verwerfen")
+    check("verworfen: Zustimmung nicht gespeichert", settings_file.read_bytes() == before_router)
+
     # Anderer Bildschirm mit 150 %: Alles wächst genau einmal mit
     window.open()
     run(seconds=0.5)
@@ -893,6 +979,12 @@ def run_einstellungen(out):
     shot("150_liste_modelle")
     tap("esc")
     window._connections["mistral"].key.set("")
+    pick_openrouter()
+    check("150 %: Hinweis liegt über den Feldern", window.notice.is_open and card_fits())
+    shot("150_openrouter_hinweis")
+    app.root.focus_get().event_generate("<Key-Return>")
+    run(seconds=0.2)
+    shot("150_openrouter")
     window.close()
     app.quit()
     log_file = (out / "einstellungen.log").read_text(encoding="utf-8")
