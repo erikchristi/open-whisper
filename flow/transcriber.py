@@ -14,6 +14,8 @@ MIN_SECONDS = 0.3  # kürzere Aufnahmen sind versehentliche Tastendrücke
 # Längere Aufnahmen gehen in Stücken durchs Modell. Gemessen mit Parakeet v3 an 67 Minuten deutscher
 # Sprache: Mit Stücken bis 40 s sind 5 % der Wörter falsch, bis 60 s schon 6 %, weil Wörter fehlen. Ab
 # etwa 90 s reicht außerdem oft der Speicher einer 6-GB-Karte nicht, dann dauert es über 10-mal so lange.
+# Kürzere Stücke (10 bis 20 s) verlieren nicht weniger Wörter: 46 statt 47 von 4356 bei echter Sprache,
+# bei langen vorgelesenen Sätzen sind 15 bis 30 s sogar etwas besser.
 MAX_PIECE = 30 * SAMPLE_RATE  # so lang darf ein Stück höchstens sein
 MIN_PIECE = 15 * SAMPLE_RATE  # erst danach wird eine Sprechpause gesucht
 MIN_REST = 5 * SAMPLE_RATE    # kürzer soll das letzte Stück nicht werden: Dem Modell fehlt sonst Zusammenhang
