@@ -7,7 +7,8 @@ Für das Einstellungsfenster (alle blockieren, also im Hintergrund-Thread aufruf
     test_connection(provider, model, cfg, key=None) -> (geklappt, Meldung für den Nutzer)
 
 Regeln für den Key: Er steht nur im Authorization-Kopf der einen Anfrage. Weiterleitungen werden
-nicht verfolgt, und ohne https geht nichts hinaus außer an Rechner im eigenen Netz. Fehler
+nicht verfolgt, und ohne https geht nichts hinaus außer an Rechner im eigenen Netz. An OpenRouter geht
+gar nichts, solange cfg["openrouter_accepted"] nicht True ist, denn von dort geht der Text weiter. Fehler
 melden wir nur mit festen eigenen Texten, denn die der Bibliotheken und Anbieter können den Key
 enthalten.
 """
@@ -29,6 +30,7 @@ from urllib.parse import urlsplit
 from flow import secrets
 
 MAX_REPLY = 4_000_000  # Byte; mehr liefert kein redlicher Anbieter
+NO_CONSENT = "OpenRouter erst in den Einstellungen bestätigen"
 
 
 class Provider(NamedTuple):
@@ -249,9 +251,22 @@ def base_url(provider, cfg):
     return url.rstrip("/")
 
 
+def uses_openrouter(provider, cfg):
+    """Geht die Anfrage an OpenRouter? Auch dann, wenn dessen Adresse bei einem anderen Anbieter eingetragen ist."""
+    if provider == "openrouter":
+        return True
+    try:
+        host = urlsplit(base_url(provider, cfg)).hostname.rstrip(".")
+    except ProviderError:
+        return False
+    return host == "openrouter.ai" or host.endswith(".openrouter.ai")
+
+
 def _request(provider, cfg, key, path, body, deadline):
     """Schickt body (None = GET) und liefert die JSON-Antwort. Jeder Fehler wird ein ProviderError."""
     url = base_url(provider, cfg) + path
+    if uses_openrouter(provider, cfg) and cfg["openrouter_accepted"] is not True:
+        raise ProviderError(NO_CONSENT)
     known = {} if body is None else _template(provider).problems
     if not key and provider != "custom":
         raise ProviderError("Kein API-Key")
@@ -349,6 +364,8 @@ def _problem(code, text, retry_after, known):
         return ProviderError("Modell unbekannt")
     if code == 404:
         return ProviderError("Adresse oder Modell nicht gefunden")
+    if code == 408:
+        return ProviderError("Zeitüberschreitung")
     if code == 429:
         wait = re.fullmatch(r"(\d{1,5}(?:\.\d+)?)", retry_after) or RETRY_IN.search(text)
         return _Busy(float(wait[1]) if wait else 0)

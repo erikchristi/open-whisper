@@ -50,8 +50,7 @@ CAPTURE_MS = 8000  # so lange wartet "Taste drücken"
 SHIFT, CONTROL, ALT = 0x1, 0x4, 0x20000  # event.state
 MODIFIER_KEYS = ("Shift", "Control", "Alt", "Win", "Caps_Lock", "Num_Lock", "ISO_Level3")
 LOCAL_URL = providers.PROVIDERS["custom"].url
-OPENROUTER = "openrouter"  # reicht den Text weiter; gilt im Fenster erst nach "Verstanden"
-VK_RETURN = 0x0D
+ENTER, VK_RETURN = ("Return", "KP_Enter"), 0x0D
 
 
 # Optionen, die man im Fenster sieht und die es deshalb ersetzen darf, wenn sie unbrauchbar sind
@@ -105,6 +104,7 @@ class SettingsWindow:
         self._loading = False
         self._accepted = False      # Hinweis zu OpenRouter bestätigt, gespeichert oder gerade eben
         self._shown_provider = None
+        self._asked_for = None      # Anbieter, um den es im offenen Hinweis geht
 
         ctk.set_appearance_mode("dark")
         self.win = ctk.CTkToplevel(root, fg_color=BG)
@@ -222,7 +222,8 @@ class SettingsWindow:
         self._connections = {name: _Connection(self.win) for name in providers.PROVIDERS}
         for connection in self._connections.values():
             connection.key.trace_add("write", lambda *_: (self._forget_request(), self._show_keys()))
-            connection.url.trace_add("write", lambda *_, c=connection: (c.models.clear(), self._forget_request()))
+            connection.url.trace_add("write", lambda *_, c=connection: (
+                c.models.clear(), self._forget_request(), self._show_provider_note()))
             connection.model.trace_add("write", lambda *_: self._forget_test())
         self._asr.trace_add("write", lambda *_: self._show_keys())
 
@@ -357,7 +358,7 @@ class SettingsWindow:
             new["asr"] = self._asr.get()
         if self._provider_label.get() != self._labels.get(base["provider"]):
             new["provider"] = self._provider
-        if self._provider == OPENROUTER and self._accepted:
+        if self._accepted and self._uses_openrouter:
             new["openrouter_accepted"] = True
         models = dict(cfg["models"])
         for name, connection in self._connections.items():
@@ -541,23 +542,38 @@ class SettingsWindow:
     def _provider_picked(self, _label=None):
         """Auswahl in der Liste. OpenRouter gilt erst nach "Verstanden": Bis dahin steht im Fenster weiter der
         vorige Anbieter, also geht nichts hinaus und wird nichts gespeichert."""
-        if self._provider == OPENROUTER and not self._accepted:
+        if self._needs_consent():
             self._provider_label.set(self._labels[self._shown_provider])
-            self.notice.open()
         else:
             self._show_provider()
+
+    @property
+    def _uses_openrouter(self):
+        """Mit dem Anbieter und der Adresse, die gerade im Fenster stehen."""
+        return providers.uses_openrouter(self._provider, {"provider_urls": self._urls(self._base)})
+
+    def _needs_consent(self):
+        """Öffnet den Hinweis, wenn der Text an OpenRouter ginge und das noch nicht bestätigt ist."""
+        if self._accepted or not self._uses_openrouter:
+            return False
+        self._asked_for = self._provider
+        self.notice.open()
+        return True
 
     def _accept(self):
         self._accepted = True
         self.notice.close()
-        self._provider_label.set(self._labels[OPENROUTER])
+        self._provider_label.set(self._labels[self._asked_for])
         self._show_provider()
         self._say("Zum Übernehmen speichern.", MUTED)
 
     def _decline(self):
         self.notice.close()
-        if self._provider == OPENROUTER:  # stand schon so in der Datei
-            self._provider_label.set(self._labels[DEFAULTS["provider"]])
+        if self._uses_openrouter:  # stand schon so in der Datei, oder die Adresse ist neu eingetippt
+            cfg = {"provider_urls": self._urls(self._base)}
+            names = (self._base["provider"], DEFAULTS["provider"], *providers.PROVIDERS)
+            other = next(name for name in names if name in self._labels and not providers.uses_openrouter(name, cfg))
+            self._provider_label.set(self._labels[other])
             self._show_provider()
             self._say(f"Hier steht jetzt {self._provider_label.get()}. Das gilt erst, wenn du speicherst.", WARN)
 
@@ -599,7 +615,7 @@ class SettingsWindow:
         """job(Anbieter, cfg, key) im Hintergrund mit dem, was im Fenster steht, danach done(Ergebnis, Zusatz).
         Der Zusatz gehört hinter die Meldung. Das Ergebnis ist None, wenn etwas Unerwartetes schiefging."""
         name, cfg = self._provider, load_config()
-        new = {**cfg, "provider_urls": self._urls(cfg)}
+        new = {**cfg, "provider_urls": self._urls(cfg), "openrouter_accepted": self._accepted}
         typed = self._connections[name].new_key()
 
         def ask():
@@ -614,6 +630,8 @@ class SettingsWindow:
         self._background(ask, lambda answer: done(*(answer or (None, ""))))
 
     def _test_connection(self):
+        if self._needs_consent():
+            return
         model = self._connections[self._provider].model.get().strip()
         if self._provider == "custom" and not model:
             self.connection_note.configure(text="Trag zuerst den Namen des Modells ein.", text_color=ERROR)
@@ -634,6 +652,8 @@ class SettingsWindow:
     def _models_wanted(self):
         """Die Modell-Liste klappt auf, durch einen Klick oder weil der Nutzer ins Feld tippt. Ist noch keine da,
         wird sie jetzt geladen, vorher nie."""
+        if self._needs_consent():
+            return
         connection = self._connections[self._provider]
         if connection.models or self._listing_runs:
             return
@@ -702,7 +722,8 @@ class SettingsWindow:
 
     def _key_pressed(self, event):
         if self.notice.is_open:
-            if event.keysym in ("Return", "KP_Enter") and not self.notice.enter_held and not self._question:
+            free = not self.notice.enter_held and not self._question and self._get_state() != "recording"
+            if event.keysym in ENTER and free:
                 self._accept()
             return "break"  # auch Tab: Die Felder dahinter sind nicht dran
         if not self._captured:
@@ -719,8 +740,9 @@ class SettingsWindow:
         self._say("Übernommen. Zum Anwenden speichern.", MUTED)
         return "break"
 
-    def _key_released(self, _event):
-        self.notice.enter_held = False
+    def _key_released(self, event):
+        if event.keysym in ENTER:
+            self.notice.enter_held = False
         if self._key_seen:
             self._end_capture()
 
@@ -875,8 +897,8 @@ class SettingsWindow:
 
     def _check_provider(self):
         """Steht OpenRouter ohne Zustimmung in der Datei, kommt der Hinweis, sobald man bei "Glättung" ist."""
-        if self.page == "glaettung" and not self._accepted and self._provider == OPENROUTER:
-            self.notice.open()
+        if self.page == "glaettung":
+            self._needs_consent()
 
     def _build_footer(self):
         footer = self.footer = ctk.CTkFrame(self.win, fg_color=BG, corner_radius=0)
@@ -1025,13 +1047,19 @@ class SettingsWindow:
             self._url_box.pack(fill="x", before=self._after_url)
         else:
             self._url_box.pack_forget()
-        self.provider_box.pack_configure(pady=(0, 4 if name == OPENROUTER else 12))
-        if name == OPENROUTER:
+        self._show_provider_note()
+        self._show_keys()
+        self._check_provider()
+
+    def _show_provider_note(self):
+        if self._loading:
+            return
+        shown = self._uses_openrouter
+        self.provider_box.pack_configure(pady=(0, 4 if shown else 12))
+        if shown:
             self.provider_note.pack(anchor="w", pady=(0, 12), after=self.provider_box)
         else:
             self.provider_note.pack_forget()
-        self._show_keys()
-        self._check_provider()
 
     def _show_keys(self):
         if self._loading:
@@ -1124,8 +1152,9 @@ class _Notice:
         card.place(relx=0.5, rely=0.44, anchor="center")
         ctk.CTkLabel(card, text="Bevor du OpenRouter nutzt", font=window._title, text_color=TEXT, anchor="w").pack(
             fill="x", padx=28, pady=(24, 12))
-        for text in ("Dein diktierter Text geht an OpenRouter und von dort an den Betreiber des Modells, das du wählst. "
-                     "Je nach Betreiber kann er dort gespeichert oder zum Training genutzt werden.",
+        for text in ("Dein diktierter Text und die Schreibweisen aus deinem Wörterbuch gehen an OpenRouter und von dort an "
+                     "den Betreiber des Modells, das du wählst. Je nach Betreiber kann beides dort gespeichert oder zum "
+                     "Training genutzt werden.",
                      "Die Tonaufnahme geht nicht dorthin.",
                      "In den Datenschutz-Einstellungen deines OpenRouter-Kontos kannst du das einschränken."):
             ctk.CTkLabel(card, text=text, font=window._font, text_color=TEXT, anchor="w", justify="left",

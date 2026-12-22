@@ -87,6 +87,17 @@ def test_missing_key_is_mentioned_on_stderr(rig, run_file):
     assert "ohne Glättung" in err
 
 
+def test_openrouter_needs_consent(rig, run_file):
+    server = rig.provider("openrouter", "sk-or")
+    rig.settings(polish=True, provider="openrouter")
+    path = write_wav(rig.home / "x.wav", speak("die rechnung kommt"), 16000)
+    code, out, err = run_file(path)
+    assert (code, out) == (0, "die rechnung kommt\n") and server.requests == []
+    assert "ohne Glättung: OpenRouter erst in den Einstellungen bestätigen" in err
+    rig.settings(openrouter_accepted=True)
+    assert run_file(path)[1] == "Die rechnung kommt.\n" and len(server.chats) == 1
+
+
 def test_silence_is_no_error(rig, run_file):
     code, out, err = run_file(write_wav(rig.home / "x.wav", np.zeros(32000), 16000))
     assert (code, out) == (0, "") and "Nichts erkannt" in err

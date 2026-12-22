@@ -11,7 +11,7 @@ import types
 import pytest
 
 import conftest
-from conftest import WORDS
+from conftest import REPO, WORDS
 from testdata.openrouter import model_list
 from test_settings_window import Window
 
@@ -67,10 +67,10 @@ PLACES = ["status", "oben", "auswahl"]
 
 @pytest.fixture
 def router(rig, monkeypatch):
-    with monkeypatch.context() as patch:  # nie monkeypatch.undo(): Das räumt auch die Attrappen des Prüfstands ab
+    with monkeypatch.context() as patch:  # siehe test_no_test_removes_the_fakes
         patch.setattr(conftest, "Provider", OpenRouter)
         server = rig.provider("openrouter", KEY)
-    rig.settings(polish=True, provider="openrouter")
+    rig.settings(polish=True, provider="openrouter", openrouter_accepted=True)
     return server
 
 
@@ -160,7 +160,7 @@ def test_rejected_twice_ends(router, ask, place):
 @pytest.mark.parametrize("code, message", [
     (401, "API-Key abgelehnt"), (402, "Kein Guthaben oder Tarif beim Anbieter"), (403, "Zugriff verweigert"),
     (429, "Zu viele Anfragen, bitte kurz warten"), (502, "Das Modell ist gerade gestört"),
-    (500, "Störung beim Anbieter (500)"),
+    (500, "Störung beim Anbieter (500)"), (408, "Zeitüberschreitung"),
     # Beides kann auch an den Datenschutz-Einstellungen im Konto des Nutzers liegen
     (404, "Modell unbekannt oder im OpenRouter-Konto ausgeschlossen"),
     (503, "Kein Betreiber frei oder im OpenRouter-Konto ausgeschlossen")])
@@ -223,6 +223,20 @@ def test_model_list_without_details(router, entry):
     assert providers.list_models("openrouter", config.load_config(), KEY) == ["firma/modell"]
 
 
+@pytest.mark.parametrize("code, message", [
+    ("404", "Adresse oder Modell nicht gefunden"), ("502", "Störung beim Anbieter (502)"),
+    ("503", "Störung beim Anbieter (503)")])
+def test_list_errors_do_not_blame_the_account(rig, code, message):
+    """Die Meldungen zu Modell und Konto passen nur, wenn wirklich ein Modell gefragt war."""
+    from flow import config, providers
+
+    rig.provider("openrouter", KEY).fail(code)
+    rig.settings(openrouter_accepted=True)
+    with pytest.raises(providers.ProviderError) as failed:
+        providers.list_models("openrouter", config.load_config(), KEY)
+    assert str(failed.value) == message
+
+
 def test_other_lists_stay_as_they_are(rig, router):
     from flow import config, providers
 
@@ -247,10 +261,119 @@ def stored(rig):
     return json.loads((rig.data / "settings.json").read_text(encoding="utf-8"))
 
 
+def forget_consent(rig):
+    """Der Hinweis wurde noch nie bestätigt."""
+    settings = stored(rig)
+    del settings["openrouter_accepted"]
+    (rig.data / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+
+
+LOCKED = "ohne Glättung: OpenRouter erst in den Einstellungen bestätigen"
+
+
+@pytest.mark.parametrize("value", [None, False, 1, "true"])
+def test_no_dictation_without_consent(rig, router, value):
+    """Nur ein echtes true ist eine Zustimmung. Sonst geht nichts hinaus, der Text kommt trotzdem an."""
+    forget_consent(rig)
+    if value is not None:
+        rig.settings(openrouter_accepted=value)
+    rig.start()
+    assert rig.dictate(RAW) == [RAW]
+    assert rig.overlay.shows(LOCKED) and router.requests == []
+
+
+@pytest.mark.parametrize("consent", [True, False])
+def test_consent_counts_at_the_moment_of_sending(rig, router, consent):
+    """Zählt der Stand von jetzt, nicht der vom Beginn der Aufnahme."""
+    rig.settings(openrouter_accepted=not consent)
+    rig.start()
+    rig.begin()
+    rig.say(RAW)
+    rig.settings(openrouter_accepted=consent)
+    rig.finish()
+    assert rig.pasted == ["Heute kommt die rechnung." if consent else RAW]
+    assert bool(router.requests) == consent
+
+
+def test_no_retry_without_consent(rig, router):
+    forget_consent(rig)
+    rig.start()
+    rig.asr.fail = RuntimeError("kaputt")
+    rig.dictate(RAW)
+    rig.asr.fail = None
+    rig.click_tray("erneut")
+    rig.wait(lambda: RAW in rig.clipboard.text, "Der erneute Versuch bringt keinen Text")
+    assert router.requests == []
+
+
+ELSEWHERE = ["https://openrouter.ai/api/v1", "https://eu.openrouter.ai/api/v1", "https://OpenRouter.ai./api/v1"]
+
+
+@pytest.mark.parametrize("url", ELSEWHERE)
+def test_own_server_at_openrouter_needs_consent_too(rig, url):
+    """Der Prüfstand meldet jeden Verbindungsversuch ins Internet als Fehler."""
+    rig.settings(polish=True, provider="custom", models={"custom": "m"}, provider_urls={"custom": url})
+    rig.start()
+    assert rig.dictate(RAW) == [RAW]
+    assert rig.overlay.shows(LOCKED)
+
+
+def test_other_servers_need_no_consent(rig):
+    from flow import providers
+
+    for url in ("https://openrouter.ai.example/v1", "https://nichtopenrouter.ai/v1", "http://127.0.0.1:11434/v1", "kaputt"):
+        assert not providers.uses_openrouter("custom", {"provider_urls": {"custom": url}}), url
+    assert [name for name in providers.PROVIDERS if providers.uses_openrouter(name, {"provider_urls": {}})] == ["openrouter"]
+
+
+def test_recording_never_goes_to_openrouter(rig):
+    """Der Hinweis verspricht es. Auch dann, wenn jemand Mistral auf diese Adresse umbiegt."""
+    rig.set_key("mistral", "sk-mistral")
+    rig.settings(asr="mistral", openrouter_accepted=True, provider_urls={"mistral": ELSEWHERE[0]})
+    rig.start()
+    assert rig.dictate(RAW) == [RAW]
+    assert rig.overlay.shows("lokal erkannt")
+
+
+def test_window_asks_for_own_server_at_openrouter(rig, router, polish_page):
+    window = polish_page
+    window.choose_provider("custom")
+    window.connection("custom").url.set(ELSEWHERE[1])
+    window.connection("custom").model.set("m")
+    assert not window.real.notice.is_open, "Nicht schon beim Tippen"
+    for ask in (window.open_models, lambda: window.click("Verbindung testen")):
+        ask()
+        assert window.real.notice.is_open
+        press(window, "Abbrechen")
+        assert window.real._provider == "mistral" and window.connection("custom").url.get() == ELSEWHERE[1]
+        window.choose_provider("custom")
+        assert window.real.notice.is_open, "Die Adresse steht noch da"
+        press(window, "Verstanden")
+        assert window.real._provider == "custom" and window.real.provider_note.winfo_manager()
+        window.real._accepted = False
+    window.real._accepted = True
+    window.save()
+    assert stored(rig)["provider"] == "custom" and stored(rig)["openrouter_accepted"] is True
+
+
+def test_saved_address_at_openrouter_asks(rig, router, polish_page):
+    """Gespeichert ohne Zustimmung: Der Hinweis kommt sofort, Diktate bleiben gesperrt."""
+    window = polish_page
+    window.choose_provider("custom")
+    window.connection("custom").url.set(ELSEWHERE[0])
+    window.connection("custom").model.set("m")
+    window.save()
+    assert window.real.notice.is_open and "openrouter_accepted" not in stored(rig)
+    assert rig.dictate(RAW) == [RAW] and rig.overlay.shows(LOCKED)
+    press(window, "Abbrechen")
+    assert window.real._provider == "mistral" and not window.real.notice.is_open
+
+
 @pytest.fixture
 def polish_page(rig, router):
     """Fenster mit dem Bereich Glättung. Gespeichert ist Mistral, für OpenRouter liegt schon ein Key bereit."""
     rig.settings(provider="mistral")
+    forget_consent(rig)
     rig.start()
     window = Window(rig)
     window.real.show_page("glaettung")
@@ -262,7 +385,7 @@ def test_notice_says_what_happens(polish_page):
     polish_page.choose_provider("openrouter")
     text = polish_page.all_texts()
     for part in ("an OpenRouter und von dort an den Betreiber", "gespeichert", "Training", "Tonaufnahme",
-                 "Datenschutz-Einstellungen deines OpenRouter-Kontos"):
+                 "Schreibweisen aus deinem Wörterbuch", "Datenschutz-Einstellungen deines OpenRouter-Kontos"):
         assert part in text
 
 
@@ -340,6 +463,8 @@ def test_window_closes_normally(rig, router, polish_page):
     window.choose_provider("openrouter")
     window.real.close()
     assert window.real.visible and "noch nicht gespeichert" in window.status
+    window.real._key_pressed(key("Return"))
+    assert window.real.notice.is_open and window.real._question, "Enter gehört hier zu keiner der beiden Fragen"
     window.real._escape(None)  # gilt zuerst der Rückfrage
     assert window.real.notice.is_open and not window.real._question
     window.real.close()
@@ -349,26 +474,28 @@ def test_window_closes_normally(rig, router, polish_page):
 
 @pytest.mark.parametrize("answer", ["Verstanden", "Abbrechen"])
 def test_entered_by_hand(rig, router, answer):
-    """OpenRouter steht ohne Zustimmung in der Datei: Diktate laufen, der Hinweis kommt bei "Glättung"."""
+    """OpenRouter steht ohne Zustimmung in der Datei: Diktate bleiben ungeglättet, der Hinweis kommt bei "Glättung"."""
+    forget_consent(rig)
     before = stored(rig)
     rig.start()
     window = Window(rig)
     assert not window.real.notice.is_open
     window.real.show_page("glaettung")
     assert window.real.notice.is_open
-    assert rig.dictate(RAW) == ["Heute kommt die rechnung."] and window.real.notice.is_open
-    asked = len(router.requests)
+    assert rig.dictate(RAW) == [RAW] and window.real.notice.is_open
     window.real.close()
     assert not window.real.visible, "Nichts geändert, also keine Rückfrage"
     window.open()
     assert window.real.notice.is_open, "Der Bereich ist beim Öffnen schon gewählt"
 
     press(window, answer)
-    assert stored(rig) == before and len(router.requests) == asked
+    assert stored(rig) == before
+    assert rig.dictate(RAW)[-1] == RAW and router.requests == [], "Ungespeichert ändert sich für Diktate nichts"
     assert window.real._provider == ("openrouter" if answer == "Verstanden" else "mistral")
     window.save()
     changed = {"openrouter_accepted": True} if answer == "Verstanden" else {"provider": "mistral"}
     assert stored(rig) == {**before, **changed}
+    assert rig.dictate(RAW)[-1] == ("Heute kommt die rechnung." if answer == "Verstanden" else RAW)
 
 
 def test_dictation_goes_on_behind_the_notice(rig, polish_page):
@@ -379,6 +506,8 @@ def test_dictation_goes_on_behind_the_notice(rig, polish_page):
     assert rig.dictate(RAW) == [RAW] and window.real.notice.is_open
     rig.keys.down("f8")
     rig.wait(lambda: rig.app.state == "recording", "Aufnahme startet nicht")
+    window.real._key_pressed(key("Return"))
+    assert window.real.notice.is_open, "Enter gilt nicht, solange aufgenommen wird"
     assert not rig.keys.tap("esc")
     window.real._escape(None)  # und selbst wenn Esc ankäme
     assert window.real.notice.is_open
@@ -401,7 +530,9 @@ def test_keys_stay_in_the_notice(polish_page, monkeypatch):
     window.choose_provider("openrouter")
     for keysym in ("Tab", "a", "space", "Return", "Return"):  # noch gehalten: wiederholt sich
         assert window.real._key_pressed(key(keysym)) == "break"
-    assert window.real.notice.is_open
+    window.real._key_released(key("a"))
+    window.real._key_pressed(key("Return"))
+    assert window.real.notice.is_open, "Losgelassen wurde eine andere Taste"
     window.real._key_released(key("Return"))
     window.real._key_pressed(key("Return"))
     assert not window.real.notice.is_open and window.real._provider == "openrouter"
@@ -424,6 +555,7 @@ def test_window_does_not_vouch_for_the_key(rig, router):
     """Die Liste kommt auch mit falschem Key. Das Fenster sagt es, und der Verbindungstest prüft ihn wirklich."""
     rig.set_key("openrouter", None)
     rig.settings(provider="mistral")
+    forget_consent(rig)
     rig.start()
     window = Window(rig)
     window.real.show_page("glaettung")
@@ -519,3 +651,10 @@ def test_other_providers_keep_their_messages(rig, code, message):
 
     rig.provider("groq", KEY).fail(code)
     assert providers.test_connection("groq", "", config.load_config(), KEY) == (False, message)
+
+
+def test_no_test_removes_the_fakes():
+    """undo() am gemeinsamen monkeypatch nimmt auch die Attrappen des Prüfstands weg. Danach gälten echte Tasten,
+    Mikrofon und %APPDATA%. Richtig ist: with monkeypatch.context() as patch."""
+    call = "monkeypatch" + ".undo()"
+    assert not [path.name for path in REPO.glob("test_*.py") if call in path.read_text(encoding="utf-8")]

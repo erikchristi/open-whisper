@@ -6,7 +6,7 @@ geladen und springt für dieselbe Aufnahme ein, wenn Mistral ausfällt.
 
 import logging
 
-from flow import cloud_asr, secrets
+from flow import cloud_asr, providers, secrets
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +38,8 @@ def _ask_mistral(audio, cfg):
     cfg, key = secrets.server_and_key("mistral", cfg)
     if not key:
         raise cloud_asr.CloudError("kein Key")
+    if providers.uses_openrouter("mistral", cfg):  # dorthin geht nie Ton, das verspricht der Hinweis im Fenster
+        raise cloud_asr.CloudError("Adresse gehört zu OpenRouter")
     url = cfg["provider_urls"].get("mistral")
     if url is None or url == "":
         url = cloud_asr.URL

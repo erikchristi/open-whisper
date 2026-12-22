@@ -578,17 +578,16 @@ def test_failed_saving_after_closing_is_shown_in_the_pill(window):
 def test_quit_waits_for_saving(window, monkeypatch):
     rig = window.rig
     gate, stopped = hold_key_storage(rig), []
-    monkeypatch.setattr(rig.app, "quit", lambda: stopped.append(dict(rig.keyring.keys)))
-    window.connection("mistral").key.set(KEY)
-    window.click("Speichern")
-    rig.click_tray("beenden")
-    rig.pass_time(0.4)
-    assert stopped == [], "Beendet, während der Key noch gespeichert wird"
-    gate.set()
-    rig.wait(lambda: stopped, "Die App beendet sich nicht")
-    assert stopped == [{("open-whisper", "mistral"): KEY}]
-    monkeypatch.undo()
-
+    with monkeypatch.context() as patch:
+        patch.setattr(rig.app, "quit", lambda: stopped.append(dict(rig.keyring.keys)))
+        window.connection("mistral").key.set(KEY)
+        window.click("Speichern")
+        rig.click_tray("beenden")
+        rig.pass_time(0.4)
+        assert stopped == [], "Beendet, während der Key noch gespeichert wird"
+        gate.set()
+        rig.wait(lambda: stopped, "Die App beendet sich nicht")
+        assert stopped == [{("open-whisper", "mistral"): KEY}]
 
 
 def test_unsaved_changes_are_not_lost_silently(window):
@@ -1070,7 +1069,7 @@ def test_choosing_a_key_by_pressing_it(window):
         assert rig.keys.down("f9"), "Die App schnappt dem Fenster die Taste weg"
         press(window, "F9")
     assert rig.keys.up("f9")
-    window.real._key_released(None)
+    window.real._key_released(types.SimpleNamespace(keysym="F9"))
     assert window.real._toggle.get() == "F9"
 
     rig.pass_time(0.1)
