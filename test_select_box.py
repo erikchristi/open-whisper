@@ -384,6 +384,46 @@ def test_app_keeps_running_while_the_list_is_open(stage):
 
 
 @on_desk
+def test_moving_through_the_list_leaves_fonts_alone(stage):
+    """Eine Schrift neu einzustellen lässt Tk alle Fenster neu berechnen, auch bei gleicher Größe. Im
+    Einstellungsfenster hielt das F8 und F9 bei jeder Mausbewegung rund 0,15 s auf."""
+    box = stage.make(editable=True)
+    stage.click_arrow()
+    changes = []
+    for font in (box._font, box._small):
+        font.configure = lambda **options: changes.append(options)
+    stage.key("Down", "Down", "Next", "Up")
+    assert box._active is not None and changes == []
+
+
+@on_desk
+def test_long_note_stays_inside_the_window(stage):
+    """Ein langer Hinweis kostet Zeilen, die Liste ragt aber nicht aus dem Fenster."""
+    for y in (230, 330, 420):
+        box = stage.make(MODELS, value=MODELS[12], y=y, editable=True, on_open=lambda: None, on_action=lambda: None)
+        box.show(MODELS, note="Der gespeicherte Key ging nicht mit, die Adresse ist neu. " * 3, action="Liste neu laden")
+        stage.click_arrow()
+        stage.root.update()
+        top = box._list.winfo_rooty() - stage.win.winfo_rooty()
+        assert top >= 0 and top + box._list.winfo_height() <= stage.win.winfo_height(), f"Feld bei {y}"
+        assert MODELS[12] in stage.texts, "Der gewählte Eintrag ist nicht zu sehen"
+        box.close()
+
+
+@on_desk
+def test_enter_without_moving_changes_nothing(stage):
+    """Leer heißt: Es gilt die Vorgabe, auch eine künftige. Enter trägt sie nicht fest ein."""
+    box = stage.make(MODELS, editable=True)
+    box.show(MODELS, recommended=MODELS[3])
+    stage.click_arrow()
+    stage.key("Return")
+    assert not box.is_open and stage.variable.get() == "" and stage.chosen == []
+    stage.click_arrow()
+    stage.key("Down", "Return")
+    assert stage.variable.get() == MODELS[0]
+
+
+@on_desk
 def test_long_names_are_shortened(stage):
     name = "anbieter/ein-wirklich-sehr-langer-modellname-mit-datum-und-vielen-zusätzen-2512"
     box = stage.make([name, "kurz"], value=name)

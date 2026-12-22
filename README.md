@@ -284,8 +284,8 @@ Hinweise und Fehler gehen nach stderr, und bei einem Fehler ist der Exit-Code un
 | API-Keys | in der Windows-Anmeldeinformationsverwaltung | nur an den Anbieter, zu dem sie gehören |
 
 Wählst du den eigenen Server mit Ollama auf diesem Rechner, bleibt auch bei der Glättung alles hier. Beim ersten Start lädt
-die App das Sprachmodell von Hugging Face. Öffnest du die Modell-Liste oder testest die Verbindung, fragt sie den gewählten
-Anbieter mit deinem Key.
+die App das Sprachmodell von Hugging Face. Öffnest du die Modell-Liste, tippst ins Modellfeld oder testest die Verbindung, fragt
+sie den gewählten Anbieter mit deinem Key.
 
 ## Kosten
 

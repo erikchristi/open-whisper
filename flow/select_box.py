@@ -92,6 +92,8 @@ class SelectBox(ctk.CTkFrame):
         self._active = None      # hervorgehobene Zeile; len(_shown) steht für die Zeile ganz unten
         self._first = 0          # oberste sichtbare Zeile
         self._rows = ROWS        # so viele passen ins Fenster
+        self._room = 0           # Platz für die Liste, vom Feld bis zum Rand des Fensters
+        self._preset = None      # die Zeile, die vor dem ersten Tastendruck hervorgehoben ist
         self._up = self._focused = False
         self._drag = None        # Abstand der Maus vom Anfang des Balkens, solange man ihn zieht
         self._place = None       # Lage des Fensters beim Aufklappen
@@ -204,16 +206,28 @@ class SelectBox(ctk.CTkFrame):
         wanted = min(len(self._values), ROWS) if not self._on_open else ROWS  # beim Laden kommen noch welche dazu
         fit = (below - extra) // self._px(ROW)
         self._up = fit < min(wanted, FEW) and above > below
-        self._rows = max(3, min(ROWS, ((above if self._up else below) - extra) // self._px(ROW)))
+        self._room = above if self._up else below
 
     def _filter(self):
         words = (self._typed or "").casefold().split()
         self._shown = [value for value in self._values if all(word in value.casefold() for word in words)]
-        self._active = next((i for i, value in enumerate(self._shown) if value == self._current), None)
+        self._active = self._preset = next((i for i, value in enumerate(self._shown) if value == self._current), None)
         self._first = 0
+        self._fit_rows()
         if self._active is not None:
             self._first = self._active - self._rows // 2
         self._draw_list()
+
+    def _fit_rows(self):
+        """So viele Zeilen, dass auch Hinweis und unterste Zeile noch ins Fenster passen."""
+        px, rest = self._px, 2 * self._px(INSET)
+        if self._note_text:
+            text = self._draw_note(0)
+            rest += self._list.bbox(text)[3] + px(7)
+            self._list.delete(text)
+        if self._action:
+            rest += px(1) + px(ROW) + 2 * px(INSET)
+        self._rows = max(1, min(ROWS, (self._room - rest) // px(ROW)))
 
     # ---- Bedienung ----
 
@@ -266,7 +280,8 @@ class SelectBox(ctk.CTkFrame):
         if keysym == "Escape":
             self.close()
         elif keysym in ("Return", "KP_Enter", "space"):
-            self._choose(self._active)
+            # Unverändert heißt unverändert: Ein leeres Feld bleibt leer und folgt weiter der Vorgabe.
+            self._choose(self._active if self._active != self._preset else None)
         else:
             self._move(keysym)
         return "break"
@@ -375,8 +390,9 @@ class SelectBox(ctk.CTkFrame):
         width, height = canvas.winfo_width(), canvas.winfo_height()
         if width <= px(ARROW) + px(PAD):  # noch nicht im Fenster
             return
-        self._font.configure(size=-px(14))
-        self._small.configure(size=-px(13))
+        for font, size in ((self._font, -px(14)), (self._small, -px(13))):
+            if font.cget("size") != size:  # auch ein gleicher Wert ließe Tk alles neu berechnen, gut 0,1 s
+                font.configure(size=size)
         canvas.delete("all")
         open_up, open_down = self.is_open and self._up, self.is_open and not self._up
         self._picture(canvas, "box", 0, 0, _box(width, height, px(RADIUS), FIELD, BG, self._edge, px(1),
@@ -393,23 +409,35 @@ class SelectBox(ctk.CTkFrame):
             canvas.create_text(px(PAD), height // 2, anchor="w", font=self._font, fill=TEXT,
                                text=self._short(self._variable.get(), room, self._font))
 
+    @property
+    def _list_width(self):
+        return max(self.winfo_width(), self._px(120))
+
+    @property
+    def _note_text(self):
+        if self._typed and not self._shown and self._note_color == MUTED and (self._action or not self._note):
+            return f"{NO_HIT} {self._note}".strip()  # nicht beim Laden
+        return self._note
+
+    def _draw_note(self, y):
+        pad = self._px(PAD)
+        return self._list.create_text(pad, y + self._px(7), anchor="nw", width=self._list_width - 2 * pad,
+                                      text=self._note_text, fill=self._note_color, font=self._small)
+
     def _draw_list(self):
         """Zeichnet die offene Liste neu und legt sie an das Feld."""
         self._draw_field()
         canvas, px = self._list, self._px
-        width, row, inset = max(self.winfo_width(), px(120)), px(ROW), px(INSET)
+        width, row, inset = self._list_width, px(ROW), px(INSET)
         count = min(len(self._shown), self._rows)
         self._first = max(0, min(self._first, len(self._shown) - count))
         canvas.delete("all")
         self._lines, self._bar, self._track = {}, None, (0, 0)
 
-        note, color = self._note, self._note_color
-        if self._typed and not self._shown and color == MUTED and (self._action or not note):  # nicht beim Laden
-            note = f"{NO_HIT} {note}".strip()
+        note = self._note_text
         y = inset + count * row
         if note:
-            text = canvas.create_text(px(PAD), y + px(7), anchor="nw", width=width - 2 * px(PAD), text=note, fill=color,
-                                      font=self._small)
+            text = self._draw_note(y)
             y = canvas.bbox(text)[3] + px(7)
         y += inset
         if self._action:

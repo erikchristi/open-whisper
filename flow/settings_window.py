@@ -588,7 +588,8 @@ class SettingsWindow:
         self._ask_provider(lambda name, cfg, key: providers.test_connection(name, model, cfg, key), done)
 
     def _models_wanted(self):
-        """Der Nutzer hat die Modell-Liste aufgeklappt. Ist noch keine da, wird sie jetzt geladen, vorher nie."""
+        """Die Modell-Liste klappt auf, durch einen Klick oder weil der Nutzer ins Feld tippt. Ist noch keine da,
+        wird sie jetzt geladen, vorher nie."""
         connection = self._connections[self._provider]
         if connection.models or self._listing_runs:
             return
