@@ -946,6 +946,50 @@ def run_einstellungen(out):
     run(lambda: "abgelehnt" in window.connection_note.cget("text"))
     check("Verbindung testen prüft den Key wirklich", window.connection_note.cget("text") == "API-Key abgelehnt")
     shot("openrouter_key_abgelehnt")
+
+    # Nur kostenlose Modelle
+    def click_free():
+        window.free_button._face.event_generate("<Button-1>", x=20, y=10)
+        run(seconds=0.2)
+
+    def page_fits():
+        """Ist auch die unterste Zeile der Seite über der Fußzeile ganz zu sehen?"""
+        row = window.test_button
+        return row.winfo_height() == window.save_button.winfo_height() and (  # sonst hat pack ihn gequetscht
+            row.winfo_rooty() + row.winfo_height() <= window.footer.winfo_rooty())
+
+    asked = len(router.seen)
+    shot("kostenlos_aus")
+    click_free()
+    check("Nur kostenlose: Klick klappt die gefilterte Liste auf", window.free_button.on and fits_field(model)
+          and len(model._shown) == 13 and all(name.endswith("free") for name in model._shown) and model._rows >= 6
+          and "kostenlos" in list_text(model) and len(router.seen) == asked, f"{len(model._shown)} Modelle")
+    shot("kostenlos_liste")
+    for letter in "glm":
+        model._entry.event_generate(f"<Key-{letter}>")
+    run(seconds=0.2)
+    check("Tippen sucht nur darin", model._shown == ["z-ai/glm-5.3:free"])
+    shot("kostenlos_gefiltert")
+    tap("esc")
+    window._connections["openrouter"].model.set("")
+    run(seconds=0.2)
+    check("Vorgabe kostet, das steht da, und alles hat Platz", window.paid_note.winfo_viewable() and page_fits())
+    shot("kostenlos_an")
+    click_field(model)
+    tap("down")
+    model._keys.event_generate("<Key-Return>")
+    run(seconds=0.2)
+    check("kostenloses Modell gewählt", window._connections["openrouter"].model.get() == model._shown[0]
+          and not window.paid_note.winfo_viewable() and page_fits(), window._connections["openrouter"].model.get())
+    shot("kostenlos_gewaehlt")
+    while app.root.focus_get() is not window.free_button._face:
+        app.root.focus_get().tk_focusPrev().focus_set()
+        run(seconds=0.02)
+    app.root.focus_get().event_generate("<Key-space>")
+    run(seconds=0.2)
+    check("Leertaste schaltet aus, die Zeile zum Training bleibt", not window.free_button.on
+          and "Training" in window.model_note.cget("text"))
+    shot("kostenlos_aus_mit_fokus")
     window._connections["openrouter"].key.set("")
     window.close()
     click("Verwerfen")
@@ -985,6 +1029,15 @@ def run_einstellungen(out):
     app.root.focus_get().event_generate("<Key-Return>")
     run(seconds=0.2)
     shot("150_openrouter")
+    window._connections["openrouter"].key.set("egal")
+    click_free()
+    run(lambda: "Liste neu laden" in list_text(model))
+    check("150 %: kostenlose Modelle", len(model._shown) == 13 and fits_field(model))
+    shot("150_kostenlos_liste")
+    tap("esc")
+    check("150 %: alles hat Platz", window.paid_note.winfo_viewable() and page_fits())
+    shot("150_kostenlos_an")
+    window._connections["openrouter"].key.set("")
     window.close()
     app.quit()
     log_file = (out / "einstellungen.log").read_text(encoding="utf-8")

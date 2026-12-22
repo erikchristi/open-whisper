@@ -793,11 +793,11 @@ def test_models_are_loaded_by_opening_the_list_only(rig):
 
 
 def list_slowly(rig, gate):
-    """providers.list_models wartet ab jetzt auf gate. Liefert die Liste der Aufrufe."""
+    """providers.find_models wartet ab jetzt auf gate. Liefert die Liste der Aufrufe."""
     from flow import providers
 
-    calls, real = [], providers.list_models
-    rig._monkeypatch.setattr(providers, "list_models",
+    calls, real = [], providers.find_models
+    rig._monkeypatch.setattr(providers, "find_models",
                              lambda name, *rest: (calls.append(name), gate.wait(20), real(name, *rest))[2])
     return calls
 

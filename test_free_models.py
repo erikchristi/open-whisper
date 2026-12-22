@@ -116,7 +116,7 @@ def test_button_shows_only_free_models(router, open_page):
     assert len(loaded(window)) > 330
     assert len(router.requests) == 1
     window.real.model_box.open(typed="gemma-4-31b")
-    assert set(window.real.model_box._shown) == {GEMMA, "google/gemma-4-31b-it"}
+    assert set(window.real.model_box._shown) == {GEMMA, "google/gemma-4-31b-it", "google/gemma-4-31b-it:tee"}
     assert window.list_texts.count("kostenlos") == 1, "Der Zusatz gehört nur zum kostenlosen"
 
 
@@ -178,6 +178,9 @@ def test_default_model_costs_too(open_page):
     assert STILL_PAID in note(window)
     window.connection("openrouter").model.set("gem")
     assert STILL_PAID not in note(window) and "Training" in note(window)
+    window.connection("openrouter").models = [GEMMA]
+    window.connection("openrouter").model.set("")
+    assert STILL_PAID in note(window), "Auch wenn die Vorgabe nicht mehr in der Liste steht"
 
 
 @pytest.mark.parametrize("model, on", [(GEMMA, True), (ROUTER, True), (PAID, False), ("", False)])

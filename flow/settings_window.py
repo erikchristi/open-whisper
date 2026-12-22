@@ -34,7 +34,7 @@ from flow.history import UNPASTED, UNRECOGNIZED
 from flow.injector import copy_text
 from flow.overlay import COLORS
 from flow.recorder import input_devices
-from flow.select_box import BG, EDGE, ERROR, FIELD, HOVER, MUTED, OK, SURFACE, TEXT, SelectBox
+from flow.select_box import BG, EDGE, ERROR, FIELD, HOVER, MUTED, OK, SURFACE, TEXT, SelectBox, ToggleButton
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +67,7 @@ class _Connection:
         self.url = tk.StringVar(master)
         self.model = tk.StringVar(master)
         self.models = []                 # vom Anbieter geladene Modell-Liste
+        self.free = set()                # davon die kostenlosen
         self.key_saved = None            # True | False | None (noch unbekannt)
 
     def new_key(self):
@@ -225,7 +226,7 @@ class SettingsWindow:
             connection.key.trace_add("write", lambda *_: (self._forget_request(), self._show_keys()))
             connection.url.trace_add("write", lambda *_, c=connection: (
                 c.models.clear(), self._forget_request(), self._show_provider_note()))
-            connection.model.trace_add("write", lambda *_: self._forget_test())
+            connection.model.trace_add("write", lambda *_: (self._forget_test(), self._show_model_note()))
         self._asr.trace_add("write", lambda *_: self._show_keys())
 
     @property
@@ -246,6 +247,8 @@ class SettingsWindow:
         self._mics = {STANDARD_MIC: None}
         for variable, shown in self._fields(cfg):
             variable.set(shown)
+        self.free_button.set(providers.sounds_free(
+            _text(cfg["models"], "openrouter") or providers.PROVIDERS["openrouter"].model))
         self._loading = False
         self.dictionary.load(cfg["dictionary"])
         self.snippets.load(cfg["snippets"])
@@ -663,6 +666,20 @@ class SettingsWindow:
         else:
             self._load_models()
 
+    def _free_switched(self):
+        """Knopf "Nur kostenlose". Er ändert nur, was die Liste zeigt, nie das gewählte Modell."""
+        if self.free_button.on and self._needs_consent():
+            self.free_button.set(False)
+            return
+        self._show_model_note()
+        self._show_models(runs=self._listing_runs, note="Lade Modelle …" if self._listing_runs else "")
+        if self.free_button.on:
+            self.model_box.open()
+
+    def _is_free(self, model):
+        connection = self._connections["openrouter"]
+        return model in connection.free if model in connection.models else providers.sounds_free(model)
+
     def _load_models(self):
         connection = self._connections[self._provider]
         self._listing += 1
@@ -671,15 +688,16 @@ class SettingsWindow:
 
         def job(name, cfg, key):
             try:
-                return providers.list_models(name, cfg, key)
+                return providers.find_models(name, cfg, key)
             except providers.ProviderError as exc:
                 return str(exc)
 
         def done(result, extra):
             if listing != self._listing:
                 return
-            if isinstance(result, list):
-                connection.models = result
+            if isinstance(result, dict):
+                connection.models, connection.free = list(result), {model for model in result if result[model]}
+                self._show_model_note()
                 self._show_models(extra.removeprefix(". ") if result else "Keine Modelle gefunden" + extra)
             else:
                 self._show_models((result or "Fehler, Details in app.log") + extra, error=True)
@@ -695,10 +713,15 @@ class SettingsWindow:
         default = providers.PROVIDERS[name].model
         loaded = self._connections[name].models
         models = loaded or [default] * bool(default)
+        free = {model: "kostenlos" for model in models if self._is_free(model)} if name == "openrouter" else {}
+        if name == "openrouter" and self.free_button.on:
+            models = list(free)
+            if loaded and not free:
+                note = note or "Keine kostenlosen Modelle gefunden."
         if loaded and not note and not providers.PROVIDERS[name].list_checks_key:
             note = "Ob der Key stimmt, zeigt erst „Verbindung testen“."
         action = "" if runs else "Liste neu laden" if loaded else "Noch einmal versuchen" if error else ""
-        self.model_box.show(models, default if default in models else "", note, error, action)
+        self.model_box.show(models, default if default in models else "", note, error, action, free)
 
     def _close_lists(self):
         for box in (self.provider_box, self.model_box, self.mic_box):
@@ -952,9 +975,15 @@ class SettingsWindow:
         self._polish_key = _KeyField(self, page, "API-Key", "mistral")
         self._after_url = self._polish_key.frame
         self._label(page, "Modell", pady=(12, 4))
-        self.model_box = SelectBox(page, self._connections["mistral"].model, editable=True,
+        row = ctk.CTkFrame(page, fg_color="transparent")
+        row.pack(fill="x")
+        row.grid_columnconfigure(0, weight=1)
+        self.free_button = ToggleButton(row, "Nur kostenlose", self._free_switched)
+        self.model_box = SelectBox(row, self._connections["mistral"].model, editable=True,
                                    on_open=self._models_wanted, on_action=self._load_models)
-        self.model_box.pack(fill="x")
+        self.model_box.grid(row=0, column=0, sticky="ew")
+        self.paid_note = self._note(page, "Gewählt ist noch ein kostenpflichtiges Modell.")
+        self.paid_note.configure(text_color=WARN)
         self.model_note = self._note(page, "")
         self.model_note.pack(anchor="w", pady=(2, 12))
         row = ctk.CTkFrame(page, fg_color="transparent")
@@ -1040,8 +1069,11 @@ class SettingsWindow:
         default = providers.PROVIDERS[name].model
         self.model_box.set_hint(f"Vorgabe: {default}" if default else "Name des Modells")
         self._forget_request()
-        self.model_note.configure(text=f"Leer lassen für die Vorgabe {default}." if default else
-                                  "Name des Modells auf deinem Server, zum Beispiel aus „ollama list“.")
+        if name == "openrouter":
+            self.free_button.grid(row=0, column=1, padx=(8, 0))
+        else:
+            self.free_button.grid_forget()
+        self._show_model_note()
         self.url_entry.configure(textvariable=connection.url)
         if name == "custom":
             text, color = f"OpenAI-kompatibler Server. Leer lassen für Ollama auf diesem Rechner: {LOCAL_URL}", MUTED
@@ -1055,6 +1087,28 @@ class SettingsWindow:
         self._show_provider_note()
         self._show_keys()
         self._check_provider()
+
+    def _show_model_note(self):
+        """Was unter dem Modell steht: die Vorgabe oder was bei kostenlosen Modellen gilt."""
+        if self._loading:
+            return
+        name = self._provider
+        connection, default = self._connections[name], providers.PROVIDERS[name].model
+        chosen, only_free = connection.model.get().strip() or default, name == "openrouter" and self.free_button.on
+        free = name == "openrouter" and self._is_free(chosen)
+        if only_free or free:
+            text = ("Kostenlose Modelle: Der Betreiber darf deinen Text in der Regel zum Training nutzen. Das musst du im "
+                    "OpenRouter-Konto unter Datenschutz erlauben. Ohne gekauftes Guthaben gehen 50 Anfragen am Tag.")
+        elif default:
+            text = f"Leer lassen für die Vorgabe {default}."
+        else:
+            text = "Name des Modells auf deinem Server, zum Beispiel aus „ollama list“."
+        self.model_note.configure(text=text)
+        # Halb Getipptes ist noch kein Modell, dazu lässt sich nichts sagen
+        if only_free and not free and (chosen == default or chosen in connection.models or not connection.models):
+            self.paid_note.pack(anchor="w", pady=(2, 0), before=self.model_note)
+        else:
+            self.paid_note.pack_forget()
 
     def _show_provider_note(self):
         if self._loading:

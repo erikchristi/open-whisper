@@ -1,4 +1,4 @@
-"""Auswahlfeld, dessen Liste direkt am Feld aufklappt.
+"""Auswahlfeld, dessen Liste direkt am Feld aufklappt, dazu ein Knopf, der an oder aus ist.
 
 Die Auswahlfelder von customtkinter öffnen ein Menü von Windows. Das sieht aus wie ein Rechtsklick-Menü
 und hält beim Aufklappen den Tk-Hauptthread an (gemessen: gut eine halbe Sekunde), also auch Pille und
@@ -25,11 +25,13 @@ BG, EDGE, TEXT, MUTED = map(_hex, (PILL_BG, PILL_EDGE, TEXT_FG, MUTED_FG))
 SURFACE, FIELD, HOVER = "#26272c", "#17181b", "#3a3c44"
 OK, ERROR = _hex(COLORS["ok"]), _hex(COLORS["error"])
 FOCUS = "#7d808c"        # Rand, solange das Feld den Fokus hat
+ON, ON_FOCUS = "#20352b", "#b6f0d1"  # eingeschalteter Knopf: Fläche, Rand mit Fokus
 
 # Maße bei 100 %
 HEIGHT, RADIUS = 34, 8
 PAD, ARROW = 12, 34      # Abstand des Textes vom Rand; Breite der Fläche mit dem Pfeil
 ROW, ROWS, INSET = 32, 8, 5
+NOTE = 33                # Höhe eines einzeiligen Hinweises unter den Einträgen
 FEW = 4                  # passen unten weniger Zeilen hin, klappt die Liste nach oben, wenn dort mehr Platz ist
 MARGIN = 10              # Abstand der Liste vom Fensterrand
 SMOOTH = 4               # Vergrößerung beim Zeichnen, damit Rundungen glatt werden
@@ -75,17 +77,85 @@ DOWN, UP = ((0.2, 0.36), (0.5, 0.66), (0.8, 0.36)), ((0.2, 0.64), (0.5, 0.34), (
 CHECK = ((0.16, 0.54), (0.4, 0.78), (0.84, 0.26))
 
 
-class SelectBox(ctk.CTkFrame):
+class _Drawn(ctk.CTkFrame):
+    """Selbst gezeichnetes Bedienelement mit fester Größe."""
+
+    def __init__(self, master, width, height):
+        super().__init__(master, width=width, height=height, fg_color="transparent", corner_radius=0)
+        self.grid_propagate(False)
+        self._images = {}  # Tk behält Bilder nicht selbst
+
+    def _px(self, size):
+        return round(size * ctk.ScalingTracker.get_widget_scaling(self))
+
+    def _picture(self, canvas, name, x, y, img, anchor="nw"):
+        self._images[canvas, name] = photo = ImageTk.PhotoImage(img, master=self)
+        canvas.create_image(x, y, image=photo, anchor=anchor)
+
+
+class ToggleButton(_Drawn):
+    """command() nach jedem Umschalten durch den Nutzer, der neue Stand steht dann schon in on."""
+
+    def __init__(self, master, text, command):
+        self._font = tkfont.Font(master, family="Segoe UI", size=-13)
+        super().__init__(master, width=self._font.measure(text) + 48, height=HEIGHT)
+        self.on = False
+        self._text, self._command, self._focused = text, command, False
+        self._face = tk.Canvas(self, highlightthickness=0, borderwidth=0, bg=BG, cursor="hand2", takefocus=1)
+        self._face.place(x=0, y=0, relwidth=1, relheight=1)
+        self._face.bind("<Configure>", lambda _event: self._paint())
+        self._face.bind("<Button-1>", self._clicked)
+        self._face.bind("<FocusIn>", lambda _event: self._focus(True))
+        self._face.bind("<FocusOut>", lambda _event: self._focus(False))
+        for keysym in ("space", "Return", "KP_Enter"):
+            self._face.bind(f"<{keysym}>", lambda _event: self.press())
+
+    def press(self):
+        self.set(not self.on)
+        self._command()
+        return "break"
+
+    def set(self, on):
+        self.on = on
+        self._paint()
+
+    def _clicked(self, _event):
+        before = self.focus_get()
+        self.press()
+        if not self.on and self.focus_get() is before:  # sonst hat command() den Fokus schon vergeben
+            self._face.focus_set()
+        return "break"  # der Klick schlösse sonst die Liste, die er gerade geöffnet hat
+
+    def _focus(self, focused):
+        self._focused = focused
+        self._paint()
+
+    def _paint(self):
+        canvas, px, width, height = self._face, self._px, self._face.winfo_width(), self._face.winfo_height()
+        if width < px(40):  # noch nicht im Fenster
+            return
+        self._font.configure(size=-px(13))
+        canvas.delete("all")
+        fill, edge = (ON, ON_FOCUS if self._focused else OK) if self.on else (FIELD, FOCUS if self._focused else EDGE)
+        self._picture(canvas, "face", 0, 0, _box(width, height, px(RADIUS), fill, BG, edge, px(1)))
+        size, middle = px(14), height // 2
+        self._picture(canvas, "box", px(PAD), middle - size // 2,
+                      _box(size, size, px(3), OK if self.on else FIELD, fill, OK if self.on else MUTED, px(1)))
+        if self.on:
+            self._picture(canvas, "check", px(PAD) + size // 2, middle, _stroke(px(10), px(2), CHECK, ON, OK), "center")
+        canvas.create_text(px(PAD) + size + px(8), middle, anchor="w", text=self._text, fill=TEXT, font=self._font)
+
+
+class SelectBox(_Drawn):
     """editable: Man kann auch selbst etwas eintippen, das filtert dann die Liste.
     command(Wert): nach einer Auswahl aus der Liste. on_open(): beim Aufklappen, zum Beispiel um etwas zu laden.
     on_action(): Klick auf die Zeile ganz unten (siehe show)."""
 
     def __init__(self, master, variable, values=(), width=280, editable=False, command=None, on_open=None, on_action=None):
-        super().__init__(master, width=width, height=HEIGHT, fg_color="transparent", corner_radius=0)
-        self.grid_propagate(False)
+        super().__init__(master, width, HEIGHT)
         self.is_open = False
         self._editable, self._command, self._on_open, self._on_action = editable, command, on_open, on_action
-        self._values, self._recommended = [], ""
+        self._values, self._recommended, self._extras = [], "", {}
         self._note, self._note_color, self._action = "", MUTED, ""
         self._typed = None       # Text, nach dem gefiltert wird; None = alles zeigen
         self._shown = []         # Einträge der offenen Liste, nach dem Filtern
@@ -97,7 +167,6 @@ class SelectBox(ctk.CTkFrame):
         self._up = self._focused = False
         self._drag = None        # Abstand der Maus vom Anfang des Balkens, solange man ihn zieht
         self._place = None       # Lage des Fensters beim Aufklappen
-        self._images = {}        # Tk behält Bilder nicht selbst
 
         self._field = tk.Canvas(self, highlightthickness=0, borderwidth=0, bg=BG, cursor="hand2",
                                 takefocus=0 if editable else 1)
@@ -149,11 +218,11 @@ class SelectBox(ctk.CTkFrame):
             self._entry.configure(textvariable=variable)
         self._refresh()
 
-    def show(self, values, recommended="", note="", error=False, action=""):
-        """values: die Einträge, recommended kommt davon nach oben. note steht unter den Einträgen, zum Beispiel
-        ein Fehler. action: Beschriftung der Zeile ganz unten, leer = keine."""
+    def show(self, values, recommended="", note="", error=False, action="", extras=None):
+        """values: die Einträge, recommended kommt davon nach oben. extras: {Eintrag: blasser Zusatz dahinter}.
+        note steht unter den Einträgen, zum Beispiel ein Fehler. action: Beschriftung der Zeile ganz unten, leer = keine."""
         self._values = sorted(values, key=lambda value: value != recommended) if recommended else list(values)
-        self._recommended = recommended
+        self._recommended, self._extras = recommended, extras or {}
         self._note, self._note_color, self._action = note, ERROR if error else MUTED, action
         self._refresh()
 
@@ -202,7 +271,7 @@ class SelectBox(ctk.CTkFrame):
         """Nach unten, außer dort ist kaum Platz. Das bleibt so, solange die Liste offen ist."""
         above = self.winfo_rooty() - self._top.winfo_rooty() - self._px(MARGIN)
         below = self._top.winfo_height() - above - 2 * self._px(MARGIN) - self.winfo_height()
-        extra = self._px(ROW + 3 * INSET) if self._on_action else self._px(2 * INSET)
+        extra = self._px(NOTE + ROW + 3 * INSET) if self._on_action else self._px(2 * INSET)
         wanted = min(len(self._values), ROWS) if not self._on_open else ROWS  # beim Laden kommen noch welche dazu
         fit = (below - extra) // self._px(ROW)
         self._up = fit < min(wanted, FEW) and above > below
@@ -364,13 +433,6 @@ class SelectBox(ctk.CTkFrame):
 
     # ---- Zeichnen ----
 
-    def _px(self, size):
-        return round(size * ctk.ScalingTracker.get_widget_scaling(self))
-
-    def _picture(self, canvas, name, x, y, img, anchor="nw"):
-        self._images[canvas, name] = photo = ImageTk.PhotoImage(img, master=self)
-        canvas.create_image(x, y, image=photo, anchor=anchor)
-
     def _short(self, text, width, font):
         """Kürzt mit Auslassungspunkten."""
         if font.measure(text) <= width:
@@ -484,7 +546,7 @@ class SelectBox(ctk.CTkFrame):
             self._picture(canvas, "active" if index == self._active else "chosen", inset, top,
                           _box(right - inset, self._px(ROW), px(6), back, FIELD))
         room = right - px(PAD) - px(34)
-        extra = "empfohlen" if value == self._recommended else ""
+        extra = ", ".join(filter(None, ("empfohlen" if value == self._recommended else "", self._extras.get(value))))
         if extra:
             room -= self._small.measure(extra) + px(10)
         text = self._short(value, room, self._font)
