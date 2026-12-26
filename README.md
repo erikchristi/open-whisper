@@ -15,7 +15,7 @@ setzt ein Anbieter deiner Wahl danach Satzzeichen und streicht „äh“ und Ver
 | | |
 |---|---|
 | Windows | 10 oder 11, 64 Bit |
-| Python | 3.10 oder neuer |
+| Python | 3.14. Mit 3.15 klappt die Installation noch nicht |
 | Arbeitsspeicher | mindestens 8 GB |
 | Freier Platz | etwa 1 GB, mit Grafikkarte von NVIDIA etwa 6 GB |
 | Mikrofon | irgendeins, das eingebaute im Notebook reicht |
@@ -26,9 +26,12 @@ Getestet unter Windows 11 mit Python 3.14 und einer NVIDIA RTX 2060.
 
 ## Installieren und starten
 
-**1. Python installieren.** Lade es von [python.org](https://www.python.org/downloads/) und setze bei der Installation das
-Häkchen bei **„Add Python to PATH“**. Zur Kontrolle öffnest du im Startmenü „PowerShell“ und tippst `python --version`. Es
-muss eine Versionsnummer erscheinen.
+**Mit Claude Code geht es fast von allein:** Schick ihm den Text aus [SETUP.md](SETUP.md), dann lädt und installiert er alles
+und fragt vorher nach. Auch das Aktualisieren geht so. Von Hand sind es vier Schritte:
+
+**1. Python installieren.** Lade [Python 3.14](https://www.python.org/ftp/python/3.14.10/python-3.14.10-amd64.exe) und setze bei
+der Installation das Häkchen bei **„Add python.exe to PATH“**. Nimm nicht das neuere 3.15, dafür fehlt noch ein nötiges Paket.
+Zur Kontrolle öffnest du im Startmenü „PowerShell“ und tippst `python --version`. Es muss 3.14 erscheinen.
 
 **2. Open Whisper herunterladen.** Klick auf der GitHub-Seite des Projekts auf „Code“, dann auf „Download ZIP“, und entpacke
 die Datei. Nimm einen Ordner mit kurzem Pfad, zum Beispiel `C:\Tools\open-whisper`. Bei sehr langen Pfaden scheitert die
